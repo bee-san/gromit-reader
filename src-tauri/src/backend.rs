@@ -519,7 +519,7 @@ impl Backend {
             }
             "sync_pull" => {
                 let Id { id } = args(a)?;
-                to_value(self.sync_pull(&id)?)
+                to_value(self.sync_pull(&id, true)?)
             }
             "sync_push" => {
                 #[derive(Deserialize)]
@@ -939,19 +939,34 @@ impl Backend {
         })
     }
 
-    /// The ID the sync server knows a book by: Matcha's default is the file name's MD5.
+    /// The ID the sync server knows a book by: Matcha's default is the file
+    /// name's MD5. A `.mokuro` volume is a manga folder, which Matcha knows by
+    /// its name whichever way it matches (there's no one file to hash).
     fn document_id(&self, book: &Book) -> String {
-        if self.setting_str("sync.matching").as_deref() == Some("binary") {
+        if let Some(id) = sync::folder_id(&book.path) {
+            id
+        } else if self.setting_str("sync.matching").as_deref() == Some("binary") {
             book.id.clone()
         } else {
             sync::file_name_id(&book.path)
         }
     }
 
-    fn sync_pull(&self, id: &str) -> Result<Option<sync::RemoteProgress>> {
+    /// Another device's place in a book. With `twins`, a comic nobody has
+    /// read under this name is looked up under its other names (sync::twin_ids).
+    fn sync_pull(&self, id: &str, twins: bool) -> Result<Option<sync::RemoteProgress>> {
         let account = self.account()?;
         let book = self.book(id)?;
-        let remote = sync::get_progress(&account, &self.document_id(&book))?;
+        let document = self.document_id(&book);
+        let mut remote = sync::get_progress(&account, &document)?;
+        if remote.is_none() && twins && book.format != "epub" {
+            for twin in sync::twin_ids(&book.path).into_iter().filter(|t| *t != document) {
+                if let Some(r) = sync::get_progress(&account, &twin)? {
+                    remote = Some(sync::RemoteProgress { by_share: true, ..r });
+                    break;
+                }
+            }
+        }
         if let Some(r) = &remote {
             if r.device_id != account.device_id && !r.device.is_empty() {
                 self.db.save_device_position(&DevicePosition {
@@ -997,7 +1012,7 @@ impl Backend {
                 .filter(|b| b.last_opened_at.is_some_and(|t| now - t < 90 * 86_400_000))
                 .take(30);
             for book in recent {
-                match self.sync_pull(&book.id) {
+                match self.sync_pull(&book.id, false) {
                     Ok(Some(_)) => positions += 1,
                     Ok(None) => {}
                     Err(e) => {

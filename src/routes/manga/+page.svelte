@@ -2,10 +2,12 @@
   import { onMount, tick } from "svelte";
   import { goto } from "$app/navigation";
   import { page as route } from "$app/state";
-  import { api, bookUrl, type OcrStatus, type OpenedBook, type TextPage } from "$lib/api";
+  import { api, bookUrl, type OcrStatus, type OpenedBook, type RemoteProgress, type TextPage } from "$lib/api";
   import { ensureOcrModel, downloadPercent } from "$lib/manga/ocrModel";
-  import { strings } from "$lib/i18n.svelte";
-  import { loadSettings } from "$lib/settings.svelte";
+  import { ago, strings } from "$lib/i18n.svelte";
+  import { loadSettings, settings } from "$lib/settings.svelte";
+  import { syncConfigured } from "$lib/status.svelte";
+  import { rs } from "$lib/reader/strings";
   import { countChars, countWords } from "$lib/text";
   import { setDocumentTitle } from "$lib/ui.svelte";
   import { openPdf, renderPage, pageText, canvasBase64, type PdfDocument } from "$lib/manga/pdf";
@@ -222,6 +224,46 @@
     tick().then(() => strip?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "center" }));
   }
 
+  // ---- Matcha sync: KOReader's paged position, the 1-based page as text and the share read ----
+
+  /** Another device's page in this book, when it differs from here. */
+  let remote = $state<{ at: RemoteProgress; page: number } | null>(null);
+  let pushed = "";
+
+  function pushPosition() {
+    if (!opened || !syncConfigured() || !settings["sync.positions"]) return;
+    const progress = String(pageIndex + 1);
+    if (progress === pushed) return;
+    pushed = progress;
+    api.syncPush(opened.book.id, progress, (pageIndex + 1) / total).catch((e) => console.warn("sync push:", e));
+  }
+
+  /** The page here that a synced position means, as Matcha reads one (syncedPosition::pageOf). */
+  function pageOf(r: RemoteProgress): number {
+    const n = !r.byShare && /^\d{1,9}$/.test(r.progress) ? Number(r.progress) : 0;
+    const page = n >= 1 ? n - 1 : Math.round(Math.min(Math.max(r.percentage, 0), 1) * total) - 1;
+    return Math.max(0, Math.min(total - 1, page));
+  }
+
+  async function pullPosition() {
+    if (!opened || !syncConfigured() || !settings["sync.positions"]) return;
+    try {
+      const r = await api.syncPull(opened.book.id);
+      if (!r || disposed) return;
+      const page = pageOf(r);
+      if (page !== pageIndex) remote = { at: r, page };
+    } catch (e) {
+      console.warn("sync pull:", e);
+    }
+  }
+
+  function goToRemote() {
+    if (!remote) return;
+    const { page } = remote;
+    remote = null;
+    show(page);
+  }
+
   async function refreshOcrProgress() {
     if (opened) ocrDone = await api.ocrProgress(opened.book.id).catch(() => ocrDone);
   }
@@ -304,6 +346,7 @@
   onMount(() => {
     const id = route.url.searchParams.get("id");
     const observer = new ResizeObserver(() => fitStage());
+    let pushTimer: ReturnType<typeof setInterval> | undefined;
     if (stage) observer.observe(stage);
     (async () => {
       if (!id) {
@@ -341,6 +384,10 @@
           total = opened.pages.length;
         }
         await show(Math.min(Math.max(0, opened.book.chapter), total - 1));
+        if (disposed) return;
+        pushed = String(pageIndex + 1);
+        pullPosition();
+        pushTimer = setInterval(pushPosition, 120_000);
         // Pages that need OCR, and no model yet: fetch it, then read this page again.
         if (!ocrAvailable && !disposed && (isPdf ? !pdfHasText : !opened.hasMokuro)) {
           ocrAvailable = await ensureOcrModel((s) => (ocrModel = s), () => disposed).catch(() => false);
@@ -356,6 +403,8 @@
     return () => {
       disposed = true;
       observer.disconnect();
+      clearInterval(pushTimer);
+      pushPosition();
       logPage();
       pdfTask?.destroy();
       setDocumentTitle("");
@@ -412,6 +461,14 @@
           <span>{n + 1}</span>
         </button>
       {/each}
+    </div>
+  {/if}
+  {#if remote}
+    <div class="remote glass" role="status">
+      <Icon name="ereader" size={18} />
+      <span><b>{remote.at.device || rs.s.anotherDevice}</b> · {t.s.page(remote.page + 1)} · {ago(remote.at.timestamp * 1000)}</span>
+      <button type="button" class="gel small" onclick={goToRemote}>{rs.s.goThere}</button>
+      <button type="button" class="gel silver small" onclick={() => (remote = null)}>{rs.s.stayHere}</button>
     </div>
   {/if}
   {#if toast}<div class="toast glass" role="status">{toast}</div>{/if}
@@ -589,6 +646,19 @@
   .thumb span {
     font-size: 11.5px;
     font-weight: 700;
+  }
+  .remote {
+    position: fixed;
+    z-index: 64;
+    left: 50%;
+    top: 136px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px 8px 14px;
+    border-radius: 999px;
+    font-size: 13px;
   }
   .toast {
     position: absolute;

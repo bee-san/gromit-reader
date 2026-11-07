@@ -32,6 +32,45 @@ pub fn file_name_id(path: &str) -> String {
     md5_hex(name)
 }
 
+/// The extensions Matcha pairs with a manga folder's name (KOReaderDocumentId::twinFilenameHashes).
+const TWIN_EXTENSIONS: [&str; 5] = [".epub", ".cbz", ".pdf", ".xtc", ".xtch"];
+
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// The ID Matcha gives a manga folder: the MD5 of its name. A `.mokuro`
+/// volume's pages are the folder of the same name beside it, so "X.mokuro" is
+/// the folder "X". None for anything else.
+pub fn folder_id(path: &str) -> Option<String> {
+    mokuro_folder(file_name(path)).map(md5_hex)
+}
+
+/// "X" for "X.mokuro".
+fn mokuro_folder(name: &str) -> Option<&str> {
+    const EXT: &str = ".mokuro";
+    let folder = name.get(..name.len().checked_sub(EXT.len())?)?;
+    (!folder.is_empty() && name[folder.len()..].eq_ignore_ascii_case(EXT)).then_some(folder)
+}
+
+/// The IDs the same manga volume has under its other names, as Matcha looks
+/// them up: "Title.cbz" here may be the folder "Title" on the device, and the
+/// folder "Title" (a `.mokuro` volume) may be "Title.cbz" or "Title.epub"
+/// elsewhere. Pages needn't line up between them, so only the share read
+/// carries over.
+pub fn twin_ids(path: &str) -> Vec<String> {
+    let name = file_name(path);
+    if let Some(folder) = mokuro_folder(name) {
+        return TWIN_EXTENSIONS.iter().map(|ext| md5_hex(&format!("{folder}{ext}"))).collect();
+    }
+    let lower = name.to_ascii_lowercase();
+    TWIN_EXTENSIONS
+        .iter()
+        .find(|ext| lower.len() > ext.len() && lower.ends_with(*ext))
+        .map(|ext| vec![md5_hex(&name[..name.len() - ext.len()])])
+        .unwrap_or_default()
+}
+
 /// A server address as Matcha treats it: empty means the default, no scheme means http, no trailing slash.
 pub fn normalize_server(server: &str) -> String {
     let s = server.trim();
@@ -98,6 +137,9 @@ pub struct RemoteProgress {
     pub device_id: String,
     /// Unix seconds.
     pub timestamp: i64,
+    /// Found under a twin's ID (see twin_ids): only `percentage` applies here.
+    #[serde(default)]
+    pub by_share: bool,
 }
 
 pub fn get_progress(account: &Account, document: &str) -> Result<Option<RemoteProgress>> {
@@ -117,6 +159,7 @@ pub fn get_progress(account: &Account, document: &str) -> Result<Option<RemotePr
         device: v.get("device").and_then(Value::as_str).unwrap_or("").to_string(),
         device_id: v.get("device_id").and_then(Value::as_str).unwrap_or("").to_string(),
         timestamp: v.get("timestamp").and_then(Value::as_i64).unwrap_or(0),
+        by_share: false,
     }))
 }
 
@@ -359,5 +402,24 @@ mod tests {
         assert_eq!(normalize_server(""), DEFAULT_SERVER);
         assert_eq!(normalize_server("sync.example.com/"), "http://sync.example.com");
         assert_eq!(normalize_server("https://x.org//"), "https://x.org");
+    }
+
+    #[test]
+    fn manga_ids_follow_matcha() {
+        // A .mokuro volume is the folder beside it, known by the folder's name.
+        assert_eq!(folder_id("C:\\漫画\\Vol 1.mokuro"), Some(md5_hex("Vol 1")));
+        assert_eq!(folder_id("/m/Vol 1.MOKURO"), Some(md5_hex("Vol 1")));
+        assert_eq!(folder_id("/m/Vol 1.cbz"), None);
+        assert_eq!(folder_id("/m/.mokuro"), None);
+        assert_eq!(folder_id("/m/猫"), None);
+        // Twins, as KOReaderDocumentId::twinFilenameHashes makes them.
+        assert_eq!(twin_ids("/m/Vol 1.CBZ"), [md5_hex("Vol 1")]);
+        assert_eq!(twin_ids("C:\\m\\猫.pdf"), [md5_hex("猫")]);
+        assert_eq!(
+            twin_ids("/m/Vol 1.mokuro"),
+            [".epub", ".cbz", ".pdf", ".xtc", ".xtch"].map(|e| md5_hex(&format!("Vol 1{e}")))
+        );
+        assert!(twin_ids("/m/Vol 1.zip").is_empty());
+        assert!(twin_ids("/m/.cbz").is_empty());
     }
 }

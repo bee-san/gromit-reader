@@ -111,6 +111,9 @@ The backend (`src-tauri/src/`):
 - **KOReader sync:** `GET /users/auth`, `GET /syncs/progress/<doc>`, `PUT /syncs/progress`, with `x-auth-user` and `x-auth-key` (MD5 of the password).
 - **Book IDs:** the MD5 of the file name (Matcha's default), or KOReader's partial MD5 when Document Matching is Binary. Gromit offers both.
 - **`progress`** is a KOReader xpointer, `/body/DocFragment[N]/body/…/text()[k].offset`, with N the spine index + 1 and the offset in code points; `percentage` is weighted by bytes.
+- **Manga and PDFs** (`KOReaderSyncActivity`'s paged books): `progress` is the 1-based page as text, `percentage` is (page + 1) / pages.
+  - A manga folder's ID is the MD5 of its name, whatever the matching; a `.mokuro` volume is the folder beside it, so "X.mokuro" is "X".
+  - Twins (`KOReaderDocumentId::twinFilenameHashes`): when a comic's own ID has no position, Gromit tries "X" for "X.cbz", and "X.epub", "X.cbz", "X.pdf", "X.xtc", "X.xtch" for the folder "X". A twin's pages needn't line up, so only its percentage is used.
 - **Insights,** as `src/stats/StatsSync.cpp` sends them:
   - `PUT /api/v1/documents` with a book's file name and language on its first upload.
   - `PUT /api/v1/stats/books`: 20 days per item, 5 items per request, one item even with no new day.

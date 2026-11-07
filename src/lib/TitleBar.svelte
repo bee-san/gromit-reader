@@ -18,7 +18,7 @@
       ? tr.s.syncing
       : settings["sync.lastAt"]
         ? tr.s.syncedAgo(ago(settings["sync.lastAt"], now))
-        : tr.s.syncNotSetUp,
+        : tr.s.notSyncedYet,
   );
 </script>
 

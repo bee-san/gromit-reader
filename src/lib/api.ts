@@ -152,6 +152,8 @@ export interface RemoteProgress {
   deviceId: string;
   /** Unix seconds. */
   timestamp: number;
+  /** Found under the same manga's other name (a folder for a .cbz, say): only `percentage` applies. */
+  byShare?: boolean;
 }
 
 export interface SyncResult {

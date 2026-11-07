@@ -50,6 +50,8 @@ Screenshots are of public-domain books from [Aozora Bunko](https://www.aozora.gr
   - A 26-week calendar, per-book times, and the last book you finished.
 - **Matcha sync.**
   - Reading positions through KOReader sync on a CrossPoint server. Positions travel as real xpointers, so Matcha lands on the same sentence.
+  - Manga and PDF pages too, as the page number. A volume read as a folder on Matcha and as a `.cbz` here still finds its place.
+  - Nothing needs changing on the Matcha side: Gromit speaks what its firmware already sends.
   - Reading time through CrossPoint's insights.
 - **Tidepool.**
   - Every page read goes into `reading-log.sqlite`, counted the way GameSentenceMiner and Tidepool count characters.
