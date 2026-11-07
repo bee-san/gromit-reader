@@ -24,17 +24,22 @@ pub struct Status {
     pub detail: String,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ExplainRequest {
-    /// "line" (grammar and meaning of one line) or "scene" (what has happened so far).
+    /// "line" (grammar and meaning of one line), "scene" (what has happened so
+    /// far), "recap" (where you left off, after a while away) or "vn".
     pub kind: String,
     /// The line to explain.
     #[serde(default)]
     pub line: String,
-    /// The text read before it (for "scene", everything read so far in the chapter).
+    /// The text read before it (for "scene", everything read so far in the
+    /// chapter; for "recap", the text before your place, chapters back).
     #[serde(default)]
     pub context: String,
+    /// "recap": how many days since the book was last opened.
+    #[serde(default)]
+    pub away_days: u32,
     pub title: String,
     /// The book's language: ja, en…
     #[serde(default)]
@@ -172,6 +177,24 @@ pub fn prompt(req: &ExplainRequest) -> String {
             line = req.line
         );
     }
+    if req.kind == "recap" {
+        let away = match req.away_days {
+            0 => "some time".to_string(),
+            1 => "a day".to_string(),
+            n => format!("{n} days"),
+        };
+        return format!(
+            "I'm coming back to 『{title}』, a book in {book_language}, after {away} away. \
+             Here is the text just before the place where I stopped:\n\n\
+             <read>\n{context}\n</read>\n\n\
+             Write me a short \"previously on\" recap in {answer_in}, so I can pick up where I left off: \
+             who is in the scene, what has been happening, and the last thing that happened before I stopped. \
+             Write names as the book writes them, so I recognise them on the page. \
+             Start with the recap itself, with no title. \
+             Use only the text above, and don't guess at what comes next. Keep it under 150 words.",
+            title = req.title
+        );
+    }
     if req.kind == "scene" {
         format!(
             "Here is everything I have read so far of the current chapter of 『{title}』, a book in {book_language}:\n\n\
@@ -235,10 +258,14 @@ mod tests {
             title: "吾輩は猫である".into(),
             language: "ja".into(),
             answer_in: "en".into(),
+            away_days: 0,
         };
         let p = prompt(&req);
         assert!(p.contains("<line>吾輩は猫である。</line>") && p.contains("in English"));
         assert_eq!(p.chars().filter(|&c| c == '〇').count(), 12_000);
+        let recap = prompt(&ExplainRequest { kind: "recap".into(), away_days: 9, line: String::new(), ..req.clone() });
+        assert!(recap.contains("after 9 days away") && recap.contains("don't guess") && !recap.contains("<line>"));
+        assert_eq!(recap.chars().filter(|&c| c == '〇').count(), 12_000);
         let scene = prompt(&ExplainRequest { kind: "scene".into(), answer_in: "ja".into(), ..req });
         assert!(scene.contains("don't guess") && scene.contains("in Japanese"));
     }

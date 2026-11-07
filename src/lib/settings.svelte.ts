@@ -25,6 +25,9 @@ const DEFAULTS = {
   "manga.shifted": [] as string[],
   "claude.line": true,
   "claude.scene": true,
+  /** Opening a book after claude.recapDays or more away starts with a recap of where you left off. */
+  "claude.recap": true,
+  "claude.recapDays": 7,
   /** Empty: Claude Code's default model. */
   "claude.model": "",
   "insights.dailyGoalMin": 60,

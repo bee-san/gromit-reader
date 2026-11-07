@@ -87,6 +87,9 @@
       explainLineSub: "Use Explain on a selection while reading",
       explainScene: "Explain the scene so far",
       explainSceneSub: "Only uses what you've already read, so no spoilers",
+      recap: "Previously on…",
+      recapSub: "Back to a book after a while away? It opens with a short recap of where you left off",
+      recapDays: "Days away before a recap",
       model: "Model",
       modelSub: "Leave empty for Claude Code's default",
       // Language & reading
@@ -264,6 +267,9 @@
       explainLineSub: "読書中に選択して「解説」",
       explainScene: "ここまでのあらすじを解説",
       explainSceneSub: "読んだところまでの内容だけを使うので、ネタバレしません",
+      recap: "前回までのあらすじ",
+      recapSub: "しばらくぶりに本を開くと、前回読んだところまでの短いあらすじから始まります",
+      recapDays: "あらすじを出すまでの日数",
       model: "モデル",
       modelSub: "空欄ならClaude Codeの既定のモデル",
       reading: "言語と読書",
@@ -727,6 +733,13 @@
         </div>
         <Switch checked={settings["claude.line"]} label={t.s.explainLine} sub={t.s.explainLineSub} onchange={set("claude.line")} />
         <Switch checked={settings["claude.scene"]} label={t.s.explainScene} sub={t.s.explainSceneSub} onchange={set("claude.scene")} />
+        <Switch checked={settings["claude.recap"]} label={t.s.recap} sub={t.s.recapSub} onchange={set("claude.recap")} />
+        {#if settings["claude.recap"]}
+          <div class="row">
+            <span class="grow"><b>{t.s.recapDays}</b></span>
+            <input class="num" type="number" min="1" max="365" aria-label={t.s.recapDays} value={settings["claude.recapDays"]} onchange={(e) => setSetting("claude.recapDays", Math.max(1, Math.min(365, Math.round(Number(e.currentTarget.value)) || 7)))} />
+          </div>
+        {/if}
         <label class="field">
           {t.s.model}
           <input value={settings["claude.model"]} placeholder="sonnet" onchange={(e) => setSetting("claude.model", e.currentTarget.value.trim())} />

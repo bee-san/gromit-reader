@@ -1,8 +1,10 @@
 <script lang="ts" module>
+  type Kind = "line" | "scene" | "recap" | "vn";
+  /** awayDays: a recap's days since the book was last opened. */
   export type ExplainState =
-    | { kind: "line" | "scene" | "vn"; line: string; phase: "loading" }
-    | { kind: "line" | "scene" | "vn"; line: string; phase: "done"; text: string }
-    | { kind: "line" | "scene" | "vn"; line: string; phase: "error"; error: string };
+    | { kind: Kind; line: string; awayDays?: number; phase: "loading" }
+    | { kind: Kind; line: string; awayDays?: number; phase: "done"; text: string }
+    | { kind: Kind; line: string; awayDays?: number; phase: "error"; error: string };
 </script>
 
 <script lang="ts">
@@ -33,6 +35,9 @@
       sceneSoFar: "Explain the scene so far",
       spoilerFree: "Only uses what you've already read",
       by: "Claude, through Claude Code on this PC",
+      recap: "Previously on…",
+      thinkingRecap: "Looking back at where you stopped…",
+      away: (days: number) => `You last opened this ${days} days ago · only what you've read`,
     },
     ja: {
       line: "この行の解説",
@@ -44,6 +49,9 @@
       sceneSoFar: "ここまでのあらすじを見る",
       spoilerFree: "読んだところまでの内容だけを使います",
       by: "このPCのClaude Code経由のClaude",
+      recap: "前回までのあらすじ",
+      thinkingRecap: "前回読んだところを振り返っています…",
+      away: (days: number) => `${days}日ぶりです · 読んだところまでの内容だけを使います`,
     },
   });
 </script>
@@ -52,8 +60,14 @@
   <header>
     <Orb color="violet" icon="sparkles" size={30} />
     <div class="titles">
-      <h2 id="explain-title">{state.kind === "scene" ? t.s.scene : t.s.line}</h2>
-      <small>{state.kind === "scene" ? t.s.spoilerFree : t.s.by}</small>
+      <h2 id="explain-title">{state.kind === "recap" ? t.s.recap : state.kind === "scene" ? t.s.scene : t.s.line}</h2>
+      <small>
+        {state.kind === "recap" && state.awayDays
+          ? t.s.away(state.awayDays)
+          : state.kind === "scene" || state.kind === "recap"
+            ? t.s.spoilerFree
+            : t.s.by}
+      </small>
     </div>
     <button type="button" class="icon-btn" aria-label={t.s.close} onclick={onclose}><Icon name="x" /></button>
   </header>
@@ -61,7 +75,13 @@
     <blockquote {lang}>{state.line}</blockquote>
   {/if}
   {#if state.phase === "loading"}
-    <p class="loading"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{state.kind === "scene" ? t.s.thinkingScene : t.s.thinking}</p>
+    <p class="loading">
+      <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{state.kind === "recap"
+        ? t.s.thinkingRecap
+        : state.kind === "scene"
+          ? t.s.thinkingScene
+          : t.s.thinking}
+    </p>
   {:else if state.phase === "error"}
     <p class="error" role="alert">{state.error}</p>
     <button type="button" class="gel silver small" onclick={onretry}>{t.s.retry}</button>

@@ -617,7 +617,11 @@ impl Backend {
                     request: claude::ExplainRequest,
                 }
                 let req = args::<A>(a)?.request;
-                let key = if req.kind == "scene" { "claude.scene" } else { "claude.line" };
+                let key = match req.kind.as_str() {
+                    "scene" => "claude.scene",
+                    "recap" => "claude.recap",
+                    _ => "claude.line",
+                };
                 if !self.setting_bool(key, true) {
                     return Err(anyhow!("This kind of explanation is turned off in Settings."));
                 }

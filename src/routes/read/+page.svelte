@@ -7,6 +7,7 @@
   import {
     api,
     HIGHLIGHT_COLORS,
+    type Book,
     type ExplainRequest,
     type HighlightColor,
     type Note,
@@ -22,6 +23,7 @@
   import ExplainCard, { type ExplainState } from "$lib/reader/ExplainCard.svelte";
   import Icon from "$lib/Icon.svelte";
   import { loadChapter } from "$lib/chapter";
+  import { TextIndex } from "$lib/textindex";
   import { roughly } from "$lib/format";
   import { countChars, countWords } from "$lib/text";
   import { ui, setDocumentTitle } from "$lib/ui.svelte";
@@ -620,7 +622,7 @@
 
   async function runExplain(request: ExplainRequest) {
     explainRequest = request;
-    const base = { kind: request.kind, line: request.line ?? "" };
+    const base = { kind: request.kind, line: request.line ?? "", awayDays: request.awayDays };
     explaining = { ...base, phase: "loading" };
     try {
       const { text } = await api.explain(request);
@@ -653,6 +655,73 @@
     });
   }
 
+  // ---- Previously on… (a recap after a while away) ----------------------------
+
+  /** At most this much of the text before your place goes into a recap (claude.rs keeps as much). */
+  const RECAP_CHARS = 12_000;
+  /** With less than this before your place, there's nothing to recap. */
+  const RECAP_MIN_CHARS = 300;
+  /** How many earlier chapters a recap reaches back into, when this one has just begun. */
+  const RECAP_CHAPTERS_BACK = 3;
+  const DAY_MS = 86_400_000;
+
+  /** Days since the book was last opened, or read on another device, for the recap's card. */
+  let recapAway = 0;
+
+  /**
+   * The text before the page on screen, up to RECAP_CHARS, reaching back into
+   * earlier chapters. The page on screen is left out: you may not have read it.
+   */
+  async function textBeforePage(): Promise<string> {
+    if (!opened || !pager?.index) return "";
+    const book = opened;
+    const at = chapter;
+    let text = pager.index.slice(Math.max(0, pageStart - RECAP_CHARS), pageStart).trim();
+    for (let i = at - 1; i >= 0 && i >= at - RECAP_CHAPTERS_BACK && text.length < RECAP_CHARS; i--) {
+      try {
+        const { fragment } = await loadChapter(book.book.id, book.spine[i]);
+        const index = new TextIndex(fragment);
+        const earlier = index.slice(Math.max(0, index.total - (RECAP_CHARS - text.length)), index.total).trim();
+        if (earlier) text = text ? `${earlier}\n\n${text}` : earlier;
+      } catch (e) {
+        console.warn("recap:", e);
+        break;
+      }
+    }
+    return text;
+  }
+
+  async function showRecap() {
+    if (!opened || explaining) return;
+    const book = opened;
+    const context = await textBeforePage();
+    if (disposed || explaining || opened !== book || countChars(context) < RECAP_MIN_CHARS) return;
+    runExplain({
+      kind: "recap",
+      context,
+      title: book.book.title,
+      language: primaryLanguage(book.book.language),
+      answerIn: i18n.lang,
+      awayDays: recapAway,
+    });
+  }
+
+  /**
+   * On opening a book: a recap of where you left off, if it was last opened
+   * (here, or on Matcha) claude.recapDays or more ago and Claude Code is set up.
+   */
+  async function maybeRecap(book: Book, pulled: Promise<RemoteProgress | null>) {
+    if (!settings["claude.recap"] || book.finishedAt || !book.lastOpenedAt) return;
+    const days = Math.max(1, settings["claude.recapDays"]);
+    const elsewhere = ((await pulled)?.timestamp ?? 0) * 1000;
+    const away = Math.floor((Date.now() - Math.max(book.lastOpenedAt, elsewhere)) / DAY_MS);
+    if (away < days || disposed) return;
+    const claude = await api.claudeStatus().catch(() => null);
+    if (!claude?.available || disposed) return;
+    recapAway = away;
+    await showRecap();
+  }
+
   // ---- Matcha sync -----------------------------------------------------------
 
   /** Another device's place in this book, when it differs from here. */
@@ -673,13 +742,16 @@
     api.syncPush(opened.book.id, xp, progress).catch((e) => console.warn("sync push:", e));
   }
 
-  async function pullPosition() {
-    if (!opened || !syncConfigured() || !settings["sync.positions"]) return;
+  /** Offers another device's place when it differs from here. Returns what the server had. */
+  async function pullPosition(): Promise<RemoteProgress | null> {
+    if (!opened || !syncConfigured() || !settings["sync.positions"]) return null;
     try {
       const r = await api.syncPull(opened.book.id);
       if (r && Math.abs(r.percentage - progress) > 0.005 && !disposed) remote = r;
+      return r;
     } catch (e) {
       console.warn("sync pull:", e);
+      return null;
     }
   }
 
@@ -692,6 +764,13 @@
       await openChapter(target, { xpointer: r.progress, percentage: r.percentage });
     } else {
       seek(r.percentage);
+    }
+    // A recap of the old place is no use at the new one.
+    if (explaining?.kind === "recap") {
+      explaining = null;
+      explainRequest = null;
+      await tick();
+      void showRecap();
     }
   }
 
@@ -759,7 +838,9 @@
           const target = (await notesLoaded).find((n) => n.id === noteId);
           if (target) jumpToNote(target);
         }
-        pullPosition();
+        const pulled = pullPosition();
+        // b is the book as it was before this opening, so lastOpenedAt is the time before.
+        if (!noteId) void maybeRecap(b, pulled);
         pushTimer = setInterval(pushPosition, 120_000);
         observer = new ResizeObserver(() => {
           cancelAnimationFrame(frame);

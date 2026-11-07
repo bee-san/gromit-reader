@@ -344,10 +344,15 @@ export interface OcrStatus extends Availability {
 }
 
 export interface ExplainRequest {
-  /** line: one line explained; scene: the story so far; vn: VN mode's JSON card (points + scene). */
-  kind: "line" | "scene" | "vn";
+  /**
+   * line: one line explained; scene: the story so far; recap: where you left
+   * off, after a while away; vn: VN mode's JSON card (points + scene).
+   */
+  kind: "line" | "scene" | "recap" | "vn";
   line?: string;
   context: string;
+  /** recap: days since the book was last opened. */
+  awayDays?: number;
   title: string;
   language: string;
   answerIn: "en" | "ja";
