@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gromit Reader — VN mode</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&amp;family=Noto+Sans+JP:wght@400;500;700&amp;family=Noto+Serif+JP:wght@700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#bfe8ff}a:hover{color:#ffffff}
+button{font:inherit}
+:focus-visible{outline:3px solid #7fd8ff;outline-offset:2px}
+.gel{transition:filter .15s ease}
+.gel:hover{filter:brightness(1.15)}
+.gel:active{filter:brightness(.92)}
+.word:hover{background-color:rgba(110,200,250,.3)}
+.nofuri rt{display:none}
+@keyframes rainA{from{transform:translateY(0)}to{transform:translateY(120px)}}
+@keyframes rainB{from{transform:translateY(0)}to{transform:translateY(180px)}}
+.rainA{animation:rainA .75s linear infinite}
+.rainB{animation:rainB .5s linear infinite}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(5px)}}
+.bob{animation:bob 1.1s ease-in-out infinite}
+@keyframes eq{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
+.eqon .eqbar{animation:eq .9s ease-in-out infinite}
+.eqon .eqbar:nth-child(2){animation-delay:-.45s}
+.eqon .eqbar:nth-child(3){animation-delay:-.2s}
+.eqon .eqbar:nth-child(4){animation-delay:-.65s}
+.eqbar{transform-origin:50% 100%;transform:scaleY(.35)}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.rise{animation:rise .35s ease-out}
+input[type=range]{-webkit-appearance:none;appearance:none;height:44px;background:transparent;cursor:pointer;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.25),rgba(255,255,255,.1));border:1px solid rgba(190,230,255,.45)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-8px;border-radius:50%;background:radial-gradient(circle at 50% 28%,#ffffff 0%,#c4ecff 38%,#2aa3e6 74%,#0a6aae 100%);border:1px solid #bfe8ff;box-shadow:0 0 8px rgba(80,190,255,.7)}
+input[type=range]::-moz-range-track{height:6px;border-radius:999px;background:rgba(255,255,255,.2);border:1px solid rgba(190,230,255,.45)}
+input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:radial-gradient(circle at 50% 28%,#ffffff 0%,#c4ecff 38%,#2aa3e6 74%,#0a6aae 100%);border:1px solid #bfe8ff}
+@media (prefers-reduced-motion:reduce){.rainA,.rainB,.bob,.eqon .eqbar,.rise{animation:none}}
+</style>
+</helmet>
+<div lang="{{langCode}}" style="position: relative; min-height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: #121a33; color: #ffffff; font-family: 'Segoe UI', 'Yu Gothic UI', 'Meiryo UI', 'Noto Sans JP', system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+
+<svg aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; width: 100%; height: 100%; display: block">
+<defs>
+<linearGradient id="vnSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#121a33"></stop><stop offset="0.35" stop-color="#2a3358"></stop><stop offset="0.62" stop-color="#5b5470"></stop><stop offset="0.8" stop-color="#9a6a62"></stop><stop offset="1" stop-color="#c98a68"></stop></linearGradient>
+<radialGradient id="vnGlow" cx="0.61" cy="0.7" r="0.45"><stop offset="0" stop-color="#ffb27a" stop-opacity="0.5"></stop><stop offset="1" stop-color="#ffb27a" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="vnGround" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2e2934"></stop><stop offset="1" stop-color="#100e15"></stop></linearGradient>
+<linearGradient id="vnPillar" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#4a140e"></stop><stop offset="0.5" stop-color="#8f2c1d"></stop><stop offset="1" stop-color="#3a0f0a"></stop></linearGradient>
+<linearGradient id="vnReflect" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c0502f" stop-opacity="0.45"></stop><stop offset="1" stop-color="#c0502f" stop-opacity="0"></stop></linearGradient>
+<pattern id="rainA" width="60" height="120" patternUnits="userSpaceOnUse"><path d="M10 0l-5 26M40 40l-5 26M25 80l-5 26M55 95l-3 16" stroke="#dbe8ff" stroke-opacity="0.32" stroke-width="1.2" stroke-linecap="round" fill="none"></path></pattern>
+<pattern id="rainB" width="90" height="180" patternUnits="userSpaceOnUse"><path d="M20 10l-8 40M70 80l-8 40M45 130l-6 30" stroke="#eef4ff" stroke-opacity="0.45" stroke-width="1.8" stroke-linecap="round" fill="none"></path></pattern>
+<radialGradient id="vnVignette" cx="0.5" cy="0.45" r="0.78"><stop offset="0.55" stop-color="#000000" stop-opacity="0"></stop><stop offset="1" stop-color="#000000" stop-opacity="0.6"></stop></radialGradient>
+<filter id="vnBlur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="6"></feGaussianBlur></filter>
+<filter id="vnGrain"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch"></feTurbulence><feColorMatrix type="saturate" values="0"></feColorMatrix></filter>
+</defs>
+<rect width="1440" height="900" fill="url(#vnSky)"></rect>
+<g fill="#363b59" opacity="0.65"><ellipse cx="300" cy="150" rx="380" ry="60"></ellipse><ellipse cx="1110" cy="110" rx="420" ry="70"></ellipse><ellipse cx="760" cy="240" rx="300" ry="40"></ellipse></g>
+<rect width="1440" height="900" fill="url(#vnGlow)"></rect>
+<path d="M0 640 L60 630 L90 600 L130 605 L160 585 L210 600 L260 590 L300 610 L360 600 L420 615 L470 600 L520 612 L520 720 L0 720 Z" fill="#3b3346" opacity="0.85"></path>
+<path d="M1200 610 L1240 592 L1280 600 L1320 580 L1370 596 L1440 586 L1440 720 L1200 720 Z" fill="#3b3346" opacity="0.85"></path>
+<rect x="0" y="700" width="1440" height="200" fill="url(#vnGround)"></rect>
+<path d="M196 720 C 194 620 196 520 204 430" stroke="#16131d" stroke-width="12" fill="none" stroke-linecap="round"></path>
+<g stroke="#1b1824" stroke-width="2.4" fill="none" stroke-linecap="round" opacity="0.9"><path d="M200 430 C 160 450 130 520 120 640"></path><path d="M200 430 C 175 470 160 540 150 660"></path><path d="M202 428 C 195 480 188 560 182 680"></path><path d="M204 430 C 220 480 226 560 228 670"></path><path d="M206 432 C 245 460 268 530 280 650"></path><path d="M208 434 C 265 455 300 520 318 630"></path><path d="M203 429 C 150 440 110 490 92 590"></path></g>
+<rect x="520" y="736" width="720" height="28" fill="#24202a"></rect>
+<rect x="520" y="736" width="720" height="3" fill="#5a4646" opacity="0.8"></rect>
+<rect x="595" y="560" width="570" height="176" fill="#0d0a10"></rect>
+<circle cx="880" cy="650" r="70" fill="#ffb066" opacity="0.14" filter="url(#vnBlur)"></circle>
+<g fill="url(#vnPillar)"><rect x="584" y="560" width="22" height="176"></rect><rect x="698" y="560" width="22" height="176"></rect><rect x="812" y="560" width="22" height="176"></rect><rect x="926" y="560" width="22" height="176"></rect><rect x="1040" y="560" width="22" height="176"></rect><rect x="1154" y="560" width="22" height="176"></rect></g>
+<rect x="570" y="552" width="620" height="16" fill="#3a0f0a"></rect>
+<rect x="570" y="604" width="620" height="8" fill="#3a0f0a" opacity="0.9"></rect>
+<path d="M470 540 C 540 566 620 566 690 564 L 1070 564 C 1140 566 1220 566 1290 540 L 1258 538 C 1180 512 1110 486 1080 476 L 680 476 C 650 486 580 512 502 538 Z" fill="#17141d"></path>
+<path d="M470 540 C 540 566 620 566 690 564 L 1070 564 C 1140 566 1220 566 1290 540" fill="none" stroke="#4a3f52" stroke-width="3"></path>
+<rect x="640" y="400" width="480" height="78" fill="#3d120d"></rect>
+<g fill="#0e0b12"><rect x="676" y="414" width="52" height="34"></rect><rect x="768" y="414" width="52" height="34"></rect><rect x="860" y="414" width="52" height="34"></rect><rect x="952" y="414" width="52" height="34"></rect><rect x="1044" y="414" width="52" height="34"></rect></g>
+<g fill="#5c1a12"><rect x="640" y="400" width="10" height="78"></rect><rect x="740" y="400" width="8" height="78"></rect><rect x="832" y="400" width="8" height="78"></rect><rect x="924" y="400" width="8" height="78"></rect><rect x="1016" y="400" width="8" height="78"></rect><rect x="1110" y="400" width="10" height="78"></rect></g>
+<rect x="628" y="458" width="504" height="10" fill="#2a0c08"></rect>
+<path d="M500 404 C 580 432 660 432 720 430 L 1040 430 C 1100 432 1180 432 1260 404 L 1226 402 C 1150 372 1080 336 1050 322 L 710 322 C 680 336 610 372 534 402 Z" fill="#120f17"></path>
+<path d="M500 404 C 580 432 660 432 720 430 L 1040 430 C 1100 432 1180 432 1260 404" fill="none" stroke="#4a3f52" stroke-width="3"></path>
+<rect x="700" y="312" width="360" height="12" rx="3" fill="#0d0b11"></rect>
+<path d="M702 318 C 692 300 678 296 670 304" stroke="#0d0b11" stroke-width="8" fill="none" stroke-linecap="round"></path>
+<path d="M1058 318 C 1068 300 1082 296 1090 304" stroke="#0d0b11" stroke-width="8" fill="none" stroke-linecap="round"></path>
+<g fill="#050407"><circle cx="772" cy="704" r="9"></circle><path d="M760 712 C 754 722 754 734 758 742 L 792 742 C 794 732 790 720 782 712 Z"></path></g>
+<g filter="url(#vnBlur)" opacity="0.75"><rect x="584" y="770" width="22" height="110" fill="url(#vnReflect)"></rect><rect x="698" y="770" width="22" height="110" fill="url(#vnReflect)"></rect><rect x="812" y="770" width="22" height="110" fill="url(#vnReflect)"></rect><rect x="926" y="770" width="22" height="110" fill="url(#vnReflect)"></rect><rect x="1040" y="770" width="22" height="110" fill="url(#vnReflect)"></rect><rect x="1154" y="770" width="22" height="110" fill="url(#vnReflect)"></rect><rect x="560" y="766" width="640" height="10" fill="#c98a68" opacity="0.3"></rect></g>
+<g fill="#e7b48f" opacity="0.16"><ellipse cx="400" cy="820" rx="120" ry="6"></ellipse><ellipse cx="1100" cy="850" rx="160" ry="7"></ellipse><ellipse cx="760" cy="880" rx="200" ry="6"></ellipse></g>
+<g class="rainA"><rect x="0" y="-120" width="1440" height="1140" fill="url(#rainA)"></rect></g>
+<g class="rainB"><rect x="0" y="-180" width="1440" height="1260" fill="url(#rainB)"></rect></g>
+<rect width="1440" height="900" filter="url(#vnGrain)" opacity="0.07"></rect>
+<rect width="1440" height="900" fill="url(#vnVignette)"></rect>
+</svg>
+
+<sc-if value="{{uiShown}}" hint-placeholder-val="{{ true }}">
+<div style="position: relative; z-index: 2; min-height: 100vh; display: flex; flex-direction: column">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 18px 20px 12px">
+<a href="Main.dc.html" class="gel" style="display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px 0 10px; border-radius: 999px; text-decoration: none; color: #ffffff; font-weight: 600; background: linear-gradient(180deg, rgba(255,255,255,0.24) 0%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.02) 51%, rgba(255,255,255,0.1) 100%), rgba(8,22,44,0.5); border: 1px solid rgba(190,230,255,0.45); box-shadow: inset 0 1px 0 rgba(255,255,255,0.4), 0 6px 18px rgba(0,0,0,0.3); backdrop-filter: blur(14px)"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"></path></svg>{{t.library}}</a>
+<div style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px; border-radius: 999px; background: rgba(8,22,44,0.5); border: 1px solid rgba(190,230,255,0.35); backdrop-filter: blur(14px)">
+<span style="padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; color: #173d02; background: linear-gradient(180deg, #f6ffe6, #b9ea74); border: 1px solid #5ea52a">VN</span>
+<span lang="ja" style="font-family: 'Noto Serif JP', serif; font-weight: 700; font-size: 15px">羅生門</span>
+<span style="font-size: 12.5px; color: #c8dcf0">{{t.author}}</span>
+</div>
+<div style="margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
+<button type="button" class="gel" style="display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px 0 6px; border-radius: 999px; cursor: pointer; color: #ffffff; font-weight: 600; font-size: 13px; background: linear-gradient(180deg, rgba(255,255,255,0.24) 0%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.02) 51%, rgba(255,255,255,0.1) 100%), rgba(8,22,44,0.5); border: 1px solid rgba(190,230,255,0.45); backdrop-filter: blur(14px)"><span aria-hidden="true" style="width: 44px; height: 30px; border-radius: 8px; background: linear-gradient(180deg, #2a3358 0%, #9a6a62 70%, #2e2934 71%); border: 1px solid rgba(255,255,255,0.5)"></span>{{t.background}}</button>
+<a href="Main.dc.html" class="gel" style="display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-radius: 999px; text-decoration: none; color: #ffffff; font-weight: 700; font-size: 13px; background: linear-gradient(180deg, rgba(255,170,150,0.45) 0%, rgba(210,70,40,0.45) 50%, rgba(160,40,20,0.55) 51%, rgba(200,70,45,0.5) 100%); border: 1px solid rgba(255,190,170,0.6); backdrop-filter: blur(14px)"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"></path></svg>{{t.exit}}</a>
+</div>
+</header>
+
+<div style="display: flex; justify-content: flex-end; padding: 0 20px">
+<section aria-label="{{t.music}}" style="display: flex; align-items: center; gap: 12px; width: 380px; max-width: 100%; box-sizing: border-box; padding: 10px 14px 6px 10px; border-radius: 20px; background: linear-gradient(180deg, rgba(255,255,255,0.2) 0%, rgba(255,255,255,0.05) 40%, rgba(255,255,255,0) 41%), rgba(8,22,44,0.55); border: 1px solid rgba(190,230,255,0.45); box-shadow: inset 0 1px 0 rgba(255,255,255,0.45), 0 10px 26px rgba(0,0,0,0.35); backdrop-filter: blur(16px) saturate(1.3)">
+<span aria-hidden="true" style="flex: none; position: relative; width: 60px; height: 60px; border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: linear-gradient(160deg, #3a5f8f, #0c1a33); box-shadow: inset 0 1px 0 rgba(255,255,255,0.45), 0 3px 8px rgba(0,0,0,0.45)"><span style="position: absolute; left: 0; right: 0; top: 0; height: 45%; background: linear-gradient(180deg, rgba(255,255,255,0.35), rgba(255,255,255,0.05))"></span><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#a9e2ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="M7 14.5a4 4 0 0 1 .6-8 5.5 5.5 0 0 1 10.4 1.6 3.3 3.3 0 0 1-.5 6.4z"></path><path d="M8.5 17.5l-1 2.5M12.5 17.5l-1 2.5M16.5 17.5l-1 2.5"></path></svg></span>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<div style="display: flex; align-items: center; gap: 10px"><span style="font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Evening rain · koto</span><span aria-hidden="true" class="{{eqClass}}" style="display: inline-flex; align-items: flex-end; gap: 2px; height: 14px"><span class="eqbar" style="width: 3px; height: 14px; border-radius: 2px; background: linear-gradient(180deg, #bff0ff, #2aa3e6)"></span><span class="eqbar" style="width: 3px; height: 14px; border-radius: 2px; background: linear-gradient(180deg, #bff0ff, #2aa3e6)"></span><span class="eqbar" style="width: 3px; height: 14px; border-radius: 2px; background: linear-gradient(180deg, #bff0ff, #2aa3e6)"></span><span class="eqbar" style="width: 3px; height: 14px; border-radius: 2px; background: linear-gradient(180deg, #bff0ff, #2aa3e6)"></span></span></div>
+<span style="font-size: 12px; color: #c8dcf0">{{t.musicSub}}</span>
+<div style="display: flex; align-items: center; gap: 2px">
+<button type="button" aria-label="{{t.prevTrack}}" class="gel" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; cursor: pointer"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="#ffffff"><path d="M7 6h2v12H7zM19 6v12l-9-6z"></path></svg></button>
+<button type="button" aria-label="{{playLabel}}" onClick="{{togglePlay}}" class="gel" style="position: relative; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 50%; cursor: pointer; background: radial-gradient(circle at 50% 120%, #8ff0ff 0%, #1aa6e6 50%, #0a5fa3 100%); border: 1px solid #bfe8ff; box-shadow: 0 0 12px rgba(70,190,255,0.5)"><span aria-hidden="true" style="position: absolute; left: 4px; right: 4px; top: 2px; height: 45%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.85), rgba(255,255,255,0.1))"></span><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="#ffffff" style="position: relative"><path d="{{playIcon}}"></path></svg></button>
+<button type="button" aria-label="{{t.nextTrack}}" class="gel" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; cursor: pointer"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="#ffffff"><path d="M15 6h2v12h-2zM5 6v12l9-6z"></path></svg></button>
+<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#c8dcf0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none; margin-left: 6px"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"></path><path d="M15.5 9a4 4 0 0 1 0 6"></path></svg>
+<input type="range" min="0" max="100" value="{{vol}}" onChange="{{setVol}}" aria-label="{{t.volume}}" style="flex: 1; min-width: 60px">
+</div>
+</div>
+</section>
+</div>
+
+<div style="flex: 1"></div>
+
+<sc-if value="{{showLog}}" hint-placeholder-val="{{ false }}">
+<section aria-label="{{t.backlog}}" class="rise" style="position: absolute; z-index: 4; left: 20px; top: 84px; width: 440px; max-width: calc(100% - 40px); box-sizing: border-box; max-height: 360px; overflow: auto; padding: 16px 20px; border-radius: 20px; background: linear-gradient(180deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.04) 18%, rgba(255,255,255,0) 19%), rgba(6,18,38,0.78); border: 1px solid rgba(190,230,255,0.45); box-shadow: inset 0 1px 0 rgba(255,255,255,0.45), 0 18px 40px rgba(0,0,0,0.45); backdrop-filter: blur(16px)">
+<h2 style="margin: 0 0 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #a9e2ff">{{t.backlog}}</h2>
+<sc-for list="{{log}}" as="line" hint-placeholder-count="2">
+<p lang="ja" style="margin: 0; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.12); font-family: 'M PLUS Rounded 1c', 'Yu Gothic UI', sans-serif; font-size: 16px; line-height: 1.7; color: #e8f4ff">{{line.text}}</p>
+</sc-for>
+<sc-if value="{{logEmpty}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 10px 0; color: #c8dcf0">{{t.logEmpty}}</p></sc-if>
+</section>
+</sc-if>
+
+<div style="position: relative; width: min(1180px, 100%); box-sizing: border-box; margin: 0 auto; padding: 0 20px 22px">
+
+<sc-if value="{{popOpen}}" hint-placeholder-val="{{ true }}">
+<div role="dialog" aria-label="Hachidori" class="rise" style="position: absolute; z-index: 5; bottom: calc(100% - 4px); left: 40px; width: 340px; max-width: calc(100% - 60px); box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 6px 16px 14px; border-radius: 16px; color: #0b2a45; background: linear-gradient(180deg, rgba(255,255,255,0.95), rgba(236,247,255,0.92)); border: 1px solid #ffffff; box-shadow: 0 22px 48px rgba(0,0,0,0.45), 0 0 0 1px rgba(40,140,200,0.35), 0 0 24px rgba(80,190,255,0.35), inset 0 1px 0 #ffffff; backdrop-filter: blur(20px) saturate(1.6)">
+<div style="display: flex; align-items: center; gap: 8px">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#0a6eb0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.5C5.7 4.6 8 4.7 10 6v12c-2-1.3-4.3-1.4-6.5-.5z"></path><circle cx="16.5" cy="12.5" r="3.5"></circle><path d="m19 15 2.5 2.5"></path></svg>
+<span style="font-weight: 800; font-size: 13px; color: #0b3a5c">Hachidori</span>
+<span style="padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #0b3a5c; background: #e1f3fc; border: 1px solid #a9d5ee">Jitendex</span>
+<button type="button" aria-label="{{t.closePopup}}" onClick="{{closePop}}" style="margin-left: auto; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; cursor: pointer"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#31506a" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+</div>
+<span lang="ja" style="display: flex; flex-direction: column; line-height: 1.1"><span style="font-size: 12px; color: #31506a">げにん</span><span style="font-family: 'Noto Serif JP', serif; font-size: 32px; font-weight: 700">下人</span></span>
+<div style="display: flex; flex-wrap: wrap; gap: 6px"><span style="padding: 1px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; color: #ffffff; background: #3c6e8f">{{t.noun}}</span></div>
+<ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 3px; font-size: 14px; line-height: 1.4"><li>person of low rank; commoner</li><li>servant; menial</li></ol>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; border-top: 1px solid rgba(10,70,120,0.12)">
+<button type="button" onClick="{{mine}}" class="gel" style="flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 14px; border-radius: 999px; cursor: pointer; font-weight: 700; color: #173d02; background: {{mineBg}}; border: 1px solid #5ea52a; box-shadow: inset 0 1px 0 #ffffff"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#173d02" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="{{mineIcon}}"></path></svg>{{mineLabel}}</button>
+<span style="display: flex; align-items: center; font-size: 12px; color: #31506a">{{t.screenshot}}</span>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{explainOn}}" hint-placeholder-val="{{ false }}">
+<div role="dialog" aria-label="{{t.explainTitle}}" class="rise" style="position: absolute; z-index: 5; bottom: calc(100% - 4px); right: 40px; width: 430px; max-width: calc(100% - 60px); box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 6px 16px 14px; border-radius: 16px; color: #0b2a45; background: linear-gradient(180deg, rgba(255,255,255,0.95), rgba(240,236,255,0.92)); border: 1px solid #ffffff; box-shadow: 0 22px 48px rgba(0,0,0,0.45), 0 0 0 1px rgba(110,80,210,0.35), 0 0 24px rgba(150,120,255,0.35), inset 0 1px 0 #ffffff; backdrop-filter: blur(20px) saturate(1.6)">
+<div style="display: flex; align-items: center; gap: 8px">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#5b3fc4" stroke-width="2" stroke-linejoin="round"><path d="M11 3l1.8 4.7 4.7 1.8-4.7 1.8L11 16l-1.8-4.7L4.5 9.5l4.7-1.8z"></path><path d="M18 14l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"></path></svg>
+<span style="font-weight: 800; font-size: 13px; color: #3b2a8a">{{t.explainTitle}}</span>
+<span style="font-size: 11.5px; color: #4b4470">{{t.viaClaude}}</span>
+<button type="button" aria-label="{{t.closeExplain}}" onClick="{{toggleExplain}}" style="margin-left: auto; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; cursor: pointer"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#31506a" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; line-height: 1.5">
+<sc-for list="{{explainPoints}}" as="pt" hint-placeholder-count="3"><li><strong lang="ja">{{pt.term}}</strong> {{pt.text}}</li></sc-for>
+</ul>
+<div style="padding: 8px 10px; border-radius: 10px; font-size: 13px; line-height: 1.45; background: rgba(236,230,255,0.85); border: 1px solid #d6cbfa"><strong>{{t.sceneSoFar}}</strong> {{explainScene}}</div>
+</div>
+</sc-if>
+
+<section aria-label="{{t.textbox}}" style="position: relative; display: flex; flex-direction: column; gap: 8px; min-height: 220px; box-sizing: border-box; padding: 16px 28px 12px; border-radius: 22px; overflow: hidden; background: linear-gradient(180deg, rgba(255,255,255,0.2) 0%, rgba(255,255,255,0.05) 30%, rgba(255,255,255,0) 31%), linear-gradient(180deg, rgba(10,40,76,0.68), rgba(6,24,48,0.78)); border: 1px solid rgba(170,225,255,0.6); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08), inset 0 1px 0 rgba(255,255,255,0.55), 0 0 34px rgba(60,170,255,0.28), 0 18px 40px rgba(0,0,0,0.45); backdrop-filter: blur(14px) saturate(1.3)">
+<div style="display: flex; align-items: center; gap: 12px; font-size: 12.5px; color: #bfe0f5">
+<span lang="ja" style="font-weight: 700; color: #a9e2ff">羅生門</span>
+<span>{{progressLabel}}</span>
+
+</div>
+<div lang="ja" aria-live="polite" class="{{textClass}}" style="min-height: 116px; font-family: 'M PLUS Rounded 1c', 'Yu Gothic UI', 'Noto Sans JP', sans-serif; font-weight: 500; font-size: clamp(20px, 1.4vw + 8px, 28px); line-height: 2; letter-spacing: 0.04em; color: #ffffff; text-shadow: 0 1px 2px rgba(0,0,0,0.6)">
+<sc-if value="{{s1}}" hint-placeholder-val="{{ false }}"><span class="rise">ある日の<ruby>暮方<rt>くれがた</rt></ruby>の事である。</span></sc-if>
+<sc-if value="{{s2}}" hint-placeholder-val="{{ true }}"><span class="rise">一人の<button type="button" class="word" aria-label="{{t.lookUp}} 下人" aria-expanded="{{genOpen}}" onClick="{{lookGenin}}" style="display: inline; margin: 0; padding: 0 2px; border: 0; border-radius: 6px; font: inherit; line-height: inherit; letter-spacing: inherit; color: inherit; cursor: pointer; text-decoration: underline dotted #7fd8ff; text-decoration-thickness: 2px; text-underline-offset: 6px; background: {{genBg}}; box-shadow: {{genShadow}}"><ruby>下人<rt>げにん</rt></ruby></button>が、<ruby>羅生門<rt>らしょうもん</rt></ruby>の下で雨やみを待っていた。</span></sc-if>
+<sc-if value="{{s3}}" hint-placeholder-val="{{ false }}"><span class="rise">広い門の下には、この男のほかに誰もいない。</span></sc-if>
+<sc-if value="{{s4}}" hint-placeholder-val="{{ false }}"><span class="rise">ただ、所々<ruby>丹塗<rt>にぬり</rt></ruby>の<ruby>剥<rt>は</rt></ruby>げた、大きな<ruby>円柱<rt>まるばしら</rt></ruby>に、<ruby>蟋蟀<rt>きりぎりす</rt></ruby>が一匹とまっている。</span></sc-if>
+<sc-if value="{{s5}}" hint-placeholder-val="{{ false }}"><span class="rise"><ruby>羅生門<rt>らしょうもん</rt></ruby>が、<ruby>朱雀大路<rt>すざくおおじ</rt></ruby>にある以上は、この男のほかにも、雨やみをする<ruby>市女笠<rt>いちめがさ</rt></ruby>や<ruby>揉烏帽子<rt>もみえぼし</rt></ruby>が、もう二三人はありそうなものである。</span></sc-if>
+<sc-if value="{{s6}}" hint-placeholder-val="{{ false }}"><span class="rise">それが、この男のほかには誰もいない。</span></sc-if>
+<svg aria-hidden="true" class="bob" viewBox="0 0 16 14" width="16" height="14" style="margin-left: 8px; vertical-align: middle"><path d="M1 1h14L8 13z" fill="#7fd8ff"></path></svg>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
+<button type="button" aria-label="{{t.prev}}" onClick="{{prev}}" class="gel" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 50%; cursor: pointer; background: linear-gradient(180deg, rgba(255,255,255,0.24) 0%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.02) 51%, rgba(255,255,255,0.1) 100%); border: 1px solid rgba(190,230,255,0.45)"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"></path></svg></button>
+<button type="button" aria-pressed="{{autoPressed}}" onClick="{{toggleAuto}}" class="gel" style="height: 44px; padding: 0 16px; border-radius: 999px; cursor: pointer; color: #ffffff; font-weight: 700; font-size: 13px; background: {{autoBg}}; border: 1px solid {{autoBorder}}; box-shadow: {{autoShadow}}">{{t.auto}}</button>
+<button type="button" aria-pressed="{{logPressed}}" onClick="{{toggleLog}}" class="gel" style="height: 44px; padding: 0 16px; border-radius: 999px; cursor: pointer; color: #ffffff; font-weight: 700; font-size: 13px; background: {{logBg}}; border: 1px solid {{logBorder}}; box-shadow: {{logShadow}}">{{t.backlog}}</button>
+<button type="button" aria-pressed="{{furiPressed}}" onClick="{{toggleFuri}}" class="gel" style="height: 44px; padding: 0 16px; border-radius: 999px; cursor: pointer; color: #ffffff; font-weight: 700; font-size: 13px; background: {{furiBg}}; border: 1px solid {{furiBorder}}; box-shadow: {{furiShadow}}">{{t.furigana}}</button>
+<button type="button" aria-pressed="{{explainPressed}}" onClick="{{toggleExplain}}" class="gel" style="display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px; border-radius: 999px; cursor: pointer; color: #ffffff; font-weight: 700; font-size: 13px; background: {{explainBg}}; border: 1px solid {{explainBorder}}; box-shadow: {{explainShadow}}"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"><path d="M11 3l1.8 4.7 4.7 1.8-4.7 1.8L11 16l-1.8-4.7L4.5 9.5l4.7-1.8z"></path><path d="M18 14l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"></path></svg>{{t.explain}}</button>
+<button type="button" onClick="{{hideUi}}" class="gel" style="height: 44px; padding: 0 16px; border-radius: 999px; cursor: pointer; color: #ffffff; font-weight: 700; font-size: 13px; background: linear-gradient(180deg, rgba(255,255,255,0.24) 0%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.02) 51%, rgba(255,255,255,0.1) 100%); border: 1px solid rgba(190,230,255,0.45)">{{t.hideUi}}</button>
+<span style="margin-left: auto; font-size: 12px; color: #bfe0f5">{{t.counts}}</span>
+<button type="button" aria-label="{{t.next}}" onClick="{{next}}" class="gel" style="position: relative; width: 60px; height: 60px; display: flex; align-items: center; justify-content: center; border-radius: 50%; cursor: pointer; background: radial-gradient(circle at 50% 120%, #8ff0ff 0%, #1aa6e6 50%, #0a5fa3 100%); border: 1px solid #bfe8ff; box-shadow: 0 0 18px rgba(70,190,255,0.6), 0 4px 10px rgba(0,0,0,0.4)"><span aria-hidden="true" style="position: absolute; left: 6px; right: 6px; top: 3px; height: 45%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.1))"></span><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="#ffffff" style="position: relative; margin-left: 3px"><path d="M7 5v14l11-7z"></path></svg></button>
+</div>
+<div aria-hidden="true" style="position: absolute; left: 0; bottom: 0; height: 3px; width: {{barWidth}}; background: linear-gradient(90deg, #7fd8ff, #b9f27a); box-shadow: 0 0 8px rgba(127,216,255,0.8)"></div>
+</section>
+</div>
+
+</div>
+</sc-if>
+
+<sc-if value="{{uiHidden}}" hint-placeholder-val="{{ false }}">
+<button type="button" onClick="{{showUi}}" class="gel" style="position: absolute; z-index: 3; right: 20px; bottom: 20px; height: 44px; padding: 0 18px; border-radius: 999px; cursor: pointer; color: #ffffff; font-weight: 700; background: linear-gradient(180deg, rgba(255,255,255,0.24) 0%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.02) 51%, rgba(255,255,255,0.1) 100%), rgba(8,22,44,0.5); border: 1px solid rgba(190,230,255,0.45); backdrop-filter: blur(14px)">{{t.showUi}}</button>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["en","ja"],"default":"en","section":"Language"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { lang: null, idx: 1, word: 'genin', mined: false, auto: false, showLog: false, furigana: true, hidden: false, playing: true, vol: 60, secs: 372, explain: false };
+  }
+  componentDidMount() {
+    this.tick = setInterval(() => this.setState((s) => ({ secs: s.secs + 1 })), 1000);
+  }
+  componentWillUnmount() {
+    clearInterval(this.tick);
+    clearInterval(this.autoTimer);
+  }
+  componentDidUpdate(prevProps) {
+    if (prevProps.lang !== this.props.lang && this.state.lang) this.setState({ lang: null });
+  }
+  strings() {
+    return {
+      en: {
+        langLabel: 'Interface language',
+        library: 'Library',
+        author: 'Akutagawa Ryūnosuke',
+        background: 'Background',
+        exit: 'Exit VN mode',
+        music: 'Music',
+        musicSub: 'Ambient loop · plays with this book',
+        prevTrack: 'Previous track',
+        nextTrack: 'Next track',
+        play: 'Play',
+        pause: 'Pause',
+        volume: 'Volume',
+        backlog: 'Backlog',
+        logEmpty: 'Nothing read yet in this session.',
+        closePopup: 'Close dictionary',
+        noun: 'noun',
+        mine: 'Mine with scene',
+        mined: 'Added to Anki',
+        screenshot: 'Picture: this background',
+        textbox: 'Story text',
+        progress: (n) => 'Sentence ' + n + ' of 196',
+        session: 'Session',
+        lookUp: 'Look up',
+        prev: 'Previous sentence',
+        next: 'Next sentence',
+        auto: 'Auto',
+        furigana: 'Furigana',
+        hideUi: 'Hide UI',
+        showUi: 'Show UI',
+        counts: 'Counts toward Insights',
+        explain: 'Explain',
+        explainTitle: 'Claude · this line',
+        viaClaude: 'via Claude Code',
+        sceneSoFar: 'Scene so far:',
+        closeExplain: 'Close explanation'
+      },
+      ja: {
+        langLabel: '表示言語',
+        library: 'ライブラリ',
+        author: '芥川龍之介',
+        background: '背景',
+        exit: 'VNモードを終了',
+        music: '音楽',
+        musicSub: 'アンビエント · この本で自動再生',
+        prevTrack: '前の曲',
+        nextTrack: '次の曲',
+        play: '再生',
+        pause: '一時停止',
+        volume: '音量',
+        backlog: 'バックログ',
+        logEmpty: 'このセッションではまだ何も読んでいません。',
+        closePopup: '辞書を閉じる',
+        noun: '名詞',
+        mine: '場面ごとAnkiへ',
+        mined: 'Anki追加済み',
+        screenshot: '画像：この背景',
+        textbox: '本文',
+        progress: (n) => '196文中' + n + '文目',
+        session: 'セッション',
+        lookUp: '調べる',
+        prev: '前の文',
+        next: '次の文',
+        auto: 'オート',
+        furigana: 'ふりがな',
+        hideUi: 'UIを隠す',
+        showUi: 'UIを表示',
+        counts: '読書記録に加算されます',
+        explain: '解説',
+        explainTitle: 'Claude · この一文',
+        viaClaude: 'Claude Code 経由',
+        sceneSoFar: 'ここまでの場面：',
+        closeExplain: '解説を閉じる'
+      }
+    };
+  }
+  sentences() {
+    return [
+      'ある日の暮方の事である。',
+      '一人の下人が、羅生門の下で雨やみを待っていた。',
+      '広い門の下には、この男のほかに誰もいない。',
+      'ただ、所々丹塗の剥げた、大きな円柱に、蟋蟀が一匹とまっている。',
+      '羅生門が、朱雀大路にある以上は、この男のほかにも、雨やみをする市女笠や揉烏帽子が、もう二三人はありそうなものである。',
+      'それが、この男のほかには誰もいない。'
+    ];
+  }
+  explains() {
+    return [
+      { points: [{ term: '暮方（くれがた）', text: 'dusk, early evening.' }, { term: 'ある日の〜の事である', text: 'a literary scene-setter: “It was one day, at dusk.” である is the written-style copula (= だ).' }], scene: 'The story opens on an unnamed evening.' },
+      { points: [{ term: '一人の下人が', text: '“a (certain) servant”; が marks him as the subject.' }, { term: '雨やみ', text: 'a break in the rain: 雨 + 止み, from 止む “to stop”.' }, { term: '待っていた', text: '待つ + ている in the past: “was waiting”.' }], scene: 'Dusk and rain; one servant shelters under the great Rashōmon gate.' },
+      { points: [{ term: '門の下には', text: 'に (place) + は (topic): “as for under the gate…”' }, { term: 'この男のほかに誰もいない', text: 'ほか “other than” + 誰も + a negative: “no one but this man”.' }], scene: 'The servant is alone under the wide gate.' },
+      { points: [{ term: '丹塗の剥げた', text: 'a clause describing 円柱: “with its vermilion paint peeling”. The の marks the subject inside the clause (= が).' }, { term: 'とまっている', text: 'とまる “to perch” + ている: “is perched”.' }, { term: 'ただ', text: '“only, except that”.' }], scene: 'Only a cricket keeps him company on a peeling vermilion pillar.' },
+      { points: [{ term: '〜以上は', text: '“given that”: the gate stands on Suzaku Avenue, the city’s main street.' }, { term: '市女笠や揉烏帽子', text: 'women’s and men’s hats, standing in for the people wearing them.' }, { term: 'ありそうなものである', text: '“you would expect there to be”.' }], scene: 'On so busy an avenue, others should be sheltering here too.' },
+      { points: [{ term: 'それが', text: '“and yet”: it turns against the expectation in the last line.' }, { term: 'ほかには誰もいない', text: 'the same “no one but” pattern, now stressed with には.' }], scene: 'Despite the main road, he is completely alone.' }
+    ];
+  }
+  advance(step) {
+    this.setState((s) => {
+      const idx = Math.max(0, Math.min(5, s.idx + step));
+      return { idx: idx, word: null };
+    });
+  }
+  setAuto(on) {
+    clearInterval(this.autoTimer);
+    if (on) {
+      this.autoTimer = setInterval(() => {
+        if (this.state.idx >= 5) {
+          clearInterval(this.autoTimer);
+          this.setState({ auto: false });
+        } else {
+          this.advance(1);
+        }
+      }, 3200);
+    }
+    this.setState({ auto: on });
+  }
+  renderVals() {
+    const s = this.state;
+    const lang = s.lang || this.props.lang || 'en';
+    const all = this.strings();
+    const t = all[lang] || all.en;
+    const ex = this.explains()[s.idx];
+    const lit = 'linear-gradient(180deg, rgba(120,205,250,0.55) 0%, rgba(30,140,215,0.5) 50%, rgba(10,95,170,0.62) 51%, rgba(30,135,205,0.6) 100%)';
+    const dim = 'linear-gradient(180deg, rgba(255,255,255,0.24) 0%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.02) 51%, rgba(255,255,255,0.1) 100%)';
+    const glow = '0 0 14px rgba(70,190,255,0.55)';
+    const lines = this.sentences();
+    const log = lines.slice(0, s.idx).map((text) => ({ text: text }));
+    const pad = (n) => (n < 10 ? '0' : '') + n;
+    const timer = pad(Math.floor(s.secs / 60)) + ':' + pad(s.secs % 60);
+    const isMined = s.mined;
+    return {
+      t: t,
+      langCode: lang,
+      enPressed: lang === 'en' ? 'true' : 'false',
+      jaPressed: lang === 'ja' ? 'true' : 'false',
+      enBg: lang === 'en' ? lit : 'transparent',
+      jaBg: lang === 'ja' ? lit : 'transparent',
+      enBorder: lang === 'en' ? 'rgba(200,240,255,0.8)' : 'transparent',
+      jaBorder: lang === 'ja' ? 'rgba(200,240,255,0.8)' : 'transparent',
+      setEn: () => this.setState({ lang: 'en' }),
+      setJa: () => this.setState({ lang: 'ja' }),
+      uiShown: !s.hidden,
+      uiHidden: s.hidden,
+      hideUi: () => this.setState({ hidden: true }),
+      showUi: () => this.setState({ hidden: false }),
+      s1: s.idx === 0,
+      s2: s.idx === 1,
+      s3: s.idx === 2,
+      s4: s.idx === 3,
+      s5: s.idx === 4,
+      s6: s.idx === 5,
+      progressLabel: t.progress(s.idx + 1),
+      barWidth: (((s.idx + 1) / 196) * 100).toFixed(2) + '%',
+      next: () => this.advance(1),
+      prev: () => this.advance(-1),
+      textClass: s.furigana ? 'vn' : 'vn nofuri',
+      furiPressed: s.furigana ? 'true' : 'false',
+      furiBg: s.furigana ? lit : dim,
+      furiBorder: s.furigana ? 'rgba(200,240,255,0.85)' : 'rgba(190,230,255,0.45)',
+      furiShadow: s.furigana ? glow : 'none',
+      toggleFuri: () => this.setState({ furigana: !s.furigana }),
+      autoPressed: s.auto ? 'true' : 'false',
+      autoBg: s.auto ? lit : dim,
+      autoBorder: s.auto ? 'rgba(200,240,255,0.85)' : 'rgba(190,230,255,0.45)',
+      autoShadow: s.auto ? glow : 'none',
+      toggleAuto: () => this.setAuto(!s.auto),
+      showLog: s.showLog,
+      log: log,
+      logEmpty: log.length === 0,
+      logPressed: s.showLog ? 'true' : 'false',
+      logBg: s.showLog ? lit : dim,
+      logBorder: s.showLog ? 'rgba(200,240,255,0.85)' : 'rgba(190,230,255,0.45)',
+      logShadow: s.showLog ? glow : 'none',
+      toggleLog: () => this.setState({ showLog: !s.showLog }),
+      popOpen: s.word === 'genin' && s.idx === 1,
+      genOpen: s.word === 'genin' ? 'true' : 'false',
+      genBg: s.word === 'genin' ? 'rgba(110,200,250,0.38)' : 'transparent',
+      genShadow: s.word === 'genin' ? '0 0 0 2px rgba(190,235,255,0.7), 0 0 14px rgba(70,190,255,0.6)' : 'none',
+      lookGenin: () => this.setState({ word: s.word === 'genin' ? null : 'genin', explain: false }),
+      closePop: () => this.setState({ word: null }),
+      mine: () => this.setState({ mined: !s.mined }),
+      mineLabel: isMined ? t.mined : t.mine,
+      mineIcon: isMined ? 'm5 12.5 4.5 4.5L19 7.5' : 'M12 5v14M5 12h14',
+      mineBg: isMined ? 'linear-gradient(180deg, #ffffff 0%, #eef5fa 48%, #dbe7f0 52%, #eaf3f9 100%)' : 'linear-gradient(180deg, #f6ffe6 0%, #d3f5a4 48%, #a3e05a 52%, #c5f084 100%)',
+      eqClass: s.playing ? 'eqon' : 'eqoff',
+      playLabel: s.playing ? t.pause : t.play,
+      playIcon: s.playing ? 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z' : 'M8 5v14l11-7z',
+      togglePlay: () => this.setState({ playing: !s.playing }),
+      vol: s.vol,
+      setVol: (e) => this.setState({ vol: Number(e.target.value) }),
+      timer: timer,
+      explainOn: s.explain,
+      explainPressed: s.explain ? 'true' : 'false',
+      explainBg: s.explain ? lit : dim,
+      explainBorder: s.explain ? 'rgba(200,240,255,0.85)' : 'rgba(190,230,255,0.45)',
+      explainShadow: s.explain ? glow : 'none',
+      toggleExplain: () => this.setState({ explain: !s.explain, word: s.explain ? s.word : null }),
+      explainPoints: ex.points,
+      explainScene: ex.scene
+    };
+  }
+}
+</script>
+</body>
+</html>

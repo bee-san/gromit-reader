@@ -1,0 +1,134 @@
+/* Gromit Reader's Frutiger Aero look, taken from the design canvas:
+   sky and hills behind everything, glass panels, gel buttons split at 50%. */
+
+:root {
+  --ink: #0b2a45;
+  --ink-soft: #3b5872;
+  --accent: #0a84d6;
+  --glass: linear-gradient(180deg, rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0.56));
+  --glass-border: rgba(255, 255, 255, 0.95);
+  --glass-shadow: 0 14px 34px rgba(3, 58, 104, 0.16), inset 0 1px 0 #ffffff;
+  --bar: linear-gradient(180deg, rgba(255, 255, 255, 0.8) 0%, rgba(236, 248, 255, 0.58) 50%,
+      rgba(196, 232, 251, 0.52) 51%, rgba(214, 240, 253, 0.64) 100%);
+  --gel-blue: linear-gradient(180deg, #f2fbff 0%, #bfe9fd 48%, #79cdf5 52%, #a6e2fb 100%);
+  --gel-green: linear-gradient(180deg, #f3ffe6 0%, #cff5a4 48%, #8fd650 52%, #b6ea80 100%);
+  --gel-red: linear-gradient(180deg, #f7c6ba 0%, #e8806a 50%, #cf3d22 51%, #ea6f52 100%);
+  --gel-silver: linear-gradient(180deg, #f4fcff 0%, #d6f0fd 49%, #b9e4fa 50%, #d3f0fd 100%);
+  --paper: #fffdf7;
+  --paper-ink: #1f1b16;
+  --serif-ja: "Noto Serif JP", "Yu Mincho", "YuMincho", "Hiragino Mincho ProN", serif;
+  --ui: "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Noto Sans JP", system-ui, sans-serif;
+  --round: "M PLUS Rounded 1c", "Segoe UI Variable Display", "Segoe UI", "Yu Gothic UI", sans-serif;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: var(--ui);
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink);
+  background: #9ad9f6;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.glass {
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: 18px;
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(18px) saturate(1.5);
+}
+
+.gel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 13px;
+  color: #062b47;
+  background: var(--gel-blue);
+  border: 1px solid #2f8fc6;
+  box-shadow: inset 0 1px 0 #ffffff, 0 2px 6px rgba(3, 58, 104, 0.18);
+  transition: filter 0.15s ease;
+  white-space: nowrap;
+}
+.gel:hover {
+  filter: brightness(1.06) saturate(1.1);
+}
+.gel:active {
+  filter: brightness(0.94);
+}
+.gel:disabled {
+  opacity: 0.55;
+  cursor: default;
+  filter: none;
+}
+.gel.green {
+  background: var(--gel-green);
+  border-color: #4f9d22;
+  color: #143c03;
+}
+.gel.silver {
+  background: var(--gel-silver);
+  border-color: rgba(47, 143, 198, 0.55);
+}
+.gel.small {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  color: var(--ink-soft);
+}
+.chip .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffffff, #4cc24a 45%, #1f7d1d);
+}
+.chip .dot.off {
+  background: radial-gradient(circle at 35% 30%, #ffffff, #f0b43c 45%, #b06f00);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

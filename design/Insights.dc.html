@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gromit Reader — Insights</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&amp;family=Noto+Sans+JP:wght@400;500;700&amp;family=Noto+Serif+JP:wght@700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0a5f9e}a:hover{color:#063f6b}
+button{font:inherit}
+:focus-visible{outline:3px solid #0a84d6;outline-offset:2px}
+.gel{transition:filter .15s ease}
+.gel:hover{filter:brightness(1.06) saturate(1.1)}
+.gel:active{filter:brightness(.94)}
+.navi{transition:background-color .15s ease,border-color .15s ease}
+.navi:hover{background-color:rgba(255,255,255,.62);border-color:rgba(255,255,255,.95)}
+.col:hover .barwrap,.col:focus-visible .barwrap{filter:brightness(1.08)}
+.cell:hover{outline:2px solid #0b2a45;outline-offset:1px}
+.sw{position:relative;display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
+.sw input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+.sw .track{flex:none;position:relative;width:46px;height:24px;border-radius:999px;background:linear-gradient(180deg,#3a4654,#232c36);border:1px solid #5d6b7a;box-shadow:inset 0 1px 3px rgba(0,0,0,.4)}
+.sw .knob{position:absolute;top:1px;left:1px;width:20px;height:20px;border-radius:50%;background:radial-gradient(circle at 50% 30%,#ffffff,#dfe8ef 60%,#b8c8d6);border:1px solid #8aa0b3;transition:left .2s ease}
+.sw input:checked + .track{background:linear-gradient(180deg,#bff0a0 0%,#6fd544 46%,#36b21f 54%,#63d43f 100%);border-color:#3f8f20}
+.sw input:checked + .track .knob{left:23px}
+.sw input:focus-visible + .track{outline:3px solid #7fd8ff;outline-offset:2px}
+@keyframes flap{0%{transform:perspective(200px) rotateX(-90deg);opacity:.2}100%{transform:none;opacity:1}}
+.flap{animation:flap .5s cubic-bezier(.2,.8,.3,1.2) both}
+@keyframes drift{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
+.drift{animation:drift 9s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.flap,.drift{animation:none}}
+</style>
+</helmet>
+<div lang="{{langCode}}" style="position: relative; min-height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: #9ad9f6; color: #0b2a45; font-family: 'Segoe UI', 'Yu Gothic UI', 'Meiryo UI', 'Noto Sans JP', system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+
+<svg aria-hidden="true" viewBox="0 0 1440 960" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; width: 100%; height: 100%; display: block">
+<defs>
+<linearGradient id="bgSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0a78c8"></stop><stop offset="0.38" stop-color="#4cbcf0"></stop><stop offset="0.7" stop-color="#b6e8fc"></stop><stop offset="1" stop-color="#ecfbff"></stop></linearGradient>
+<radialGradient id="bgSun" cx="0.86" cy="0.04" r="0.55"><stop offset="0" stop-color="#ffffff" stop-opacity="1"></stop><stop offset="0.18" stop-color="#ffffff" stop-opacity="0.55"></stop><stop offset="0.5" stop-color="#e6f8ff" stop-opacity="0.15"></stop><stop offset="1" stop-color="#ffffff" stop-opacity="0"></stop></radialGradient>
+<linearGradient id="bgHillA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c8f38c"></stop><stop offset="1" stop-color="#5fb52e"></stop></linearGradient>
+<linearGradient id="bgHillB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fdc4f"></stop><stop offset="1" stop-color="#2f8a1c"></stop></linearGradient>
+<linearGradient id="bgRibbon" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0"></stop><stop offset="0.45" stop-color="#ffffff" stop-opacity="0.75"></stop><stop offset="1" stop-color="#ffffff" stop-opacity="0"></stop></linearGradient>
+<radialGradient id="bgBubble" cx="0.32" cy="0.28" r="0.75"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"></stop><stop offset="0.22" stop-color="#ffffff" stop-opacity="0.25"></stop><stop offset="0.7" stop-color="#d8f6ff" stop-opacity="0.08"></stop><stop offset="1" stop-color="#ffffff" stop-opacity="0.6"></stop></radialGradient>
+</defs>
+<rect width="1440" height="960" fill="url(#bgSky)"></rect>
+<rect width="1440" height="960" fill="url(#bgSun)"></rect>
+<g fill="#ffffff"><g opacity="0.9"><ellipse cx="250" cy="300" rx="170" ry="40"></ellipse><ellipse cx="300" cy="270" rx="96" ry="56"></ellipse><ellipse cx="200" cy="282" rx="70" ry="42"></ellipse></g><g opacity="0.7"><ellipse cx="1040" cy="410" rx="150" ry="32"></ellipse><ellipse cx="1090" cy="386" rx="80" ry="44"></ellipse></g></g>
+<path d="M-80 640 C 260 520 620 760 980 610 S 1380 520 1520 560" fill="none" stroke="url(#bgRibbon)" stroke-width="70" opacity="0.55"></path>
+<path d="M0 790 C 260 710 560 720 840 780 C 1080 830 1280 800 1440 750 L1440 960 L0 960 Z" fill="url(#bgHillA)"></path>
+<path d="M0 880 C 300 820 600 830 860 885 C 1100 935 1300 900 1440 870 L1440 960 L0 960 Z" fill="url(#bgHillB)"></path>
+<g class="drift"><circle cx="1210" cy="250" r="54" fill="url(#bgBubble)" stroke="#ffffff" stroke-opacity="0.75" stroke-width="1.5"></circle><circle cx="120" cy="520" r="38" fill="url(#bgBubble)" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1.2"></circle></g>
+</svg>
+
+<header style="position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; min-height: 64px; padding: 6px 0 6px 18px; background: linear-gradient(180deg, rgba(255,255,255,0.8) 0%, rgba(236,248,255,0.58) 50%, rgba(196,232,251,0.52) 51%, rgba(214,240,253,0.64) 100%); border-bottom: 1px solid rgba(255,255,255,0.95); box-shadow: 0 1px 0 rgba(4,70,124,0.16), 0 6px 18px rgba(4,70,124,0.1); backdrop-filter: blur(22px) saturate(1.6)">
+<div style="display: flex; align-items: center; gap: 10px">
+<span aria-hidden="true" style="position: relative; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%; background: radial-gradient(circle at 50% 118%, #9af3ff 0%, #18aee8 46%, #0563a6 100%); border: 1px solid #04558f; box-shadow: 0 2px 6px rgba(0,60,110,0.35)"><span style="position: absolute; left: 4px; right: 4px; top: 2px; height: 46%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.95), rgba(255,255,255,0.12))"></span><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="M3 6.5c3-1.2 6-1.2 9 .8 3-2 6-2 9-.8V19c-3-1.2-6-1.2-9 .8-3-2-6-2-9-.8z"></path><path d="M12 7.3v12.5"></path></svg></span>
+<span style="display: flex; align-items: baseline; gap: 6px"><span style="font-size: 19px; font-weight: 700; letter-spacing: -0.01em; text-shadow: 0 1px 0 rgba(255,255,255,0.9)">Gromit Reader</span></span>
+</div>
+<label style="flex: 1 1 240px; max-width: 520px; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; box-sizing: border-box; border-radius: 999px; background: linear-gradient(180deg, #ffffff, #f0f8fd); border: 1px solid #9cc8e4; box-shadow: inset 0 1px 3px rgba(0,50,90,0.16)">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#2f6b94" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg>
+<input type="search" aria-label="{{t.search}}" placeholder="{{t.search}}" style="flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; color: #0b2a45">
+</label>
+<div style="margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<span style="display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 999px; background: linear-gradient(180deg, #ffffff, #e6f5fd); border: 1px solid #a9d5ee; font-size: 12.5px; font-weight: 600; color: #0b3a5c"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #eaffcf 0%, #52c726 55%, #2a8c10 100%); box-shadow: 0 0 6px rgba(82,199,38,0.85)"></span>{{t.synced}}</span>
+<div role="group" aria-label="{{t.langLabel}}" style="display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,0.6); border: 1px solid #a7cfe8; box-shadow: inset 0 1px 3px rgba(0,50,90,0.14)">
+<button type="button" aria-pressed="{{enPressed}}" onClick="{{setEn}}" class="gel" style="min-width: 54px; height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid {{enBorder}}; background: {{enBg}}; color: #0b2a45; font-weight: 700; font-size: 13px; cursor: pointer">EN</button>
+<button type="button" aria-pressed="{{jaPressed}}" onClick="{{setJa}}" lang="ja" class="gel" style="min-width: 64px; height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid {{jaBorder}}; background: {{jaBg}}; color: #0b2a45; font-weight: 700; font-size: 13px; cursor: pointer">日本語</button>
+</div>
+<div style="display: flex; align-self: flex-start; margin-top: -6px; margin-right: 8px">
+<button type="button" aria-label="{{t.minimize}}" style="width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: flex-start; cursor: default"><span style="display: flex; align-items: center; justify-content: center; width: 100%; height: 26px; border: 1px solid rgba(28,64,100,0.5); border-top: 0; border-right: 0; border-bottom-left-radius: 7px; background: linear-gradient(180deg, rgba(255,255,255,0.92) 0%, rgba(226,239,250,0.8) 50%, rgba(188,213,237,0.8) 51%, rgba(219,236,250,0.9) 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,0.9)"><svg aria-hidden="true" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="#18334d" stroke-width="2" stroke-linecap="round"><path d="M2.5 8.5h7"></path></svg></span></button>
+<button type="button" aria-label="{{t.maximize}}" style="width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: flex-start; cursor: default"><span style="display: flex; align-items: center; justify-content: center; width: 100%; height: 26px; border: 1px solid rgba(28,64,100,0.5); border-top: 0; border-right: 0; background: linear-gradient(180deg, rgba(255,255,255,0.92) 0%, rgba(226,239,250,0.8) 50%, rgba(188,213,237,0.8) 51%, rgba(219,236,250,0.9) 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,0.9)"><svg aria-hidden="true" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="#18334d" stroke-width="1.8"><rect x="2.5" y="2.5" width="7" height="7" rx="1"></rect></svg></span></button>
+<button type="button" aria-label="{{t.close}}" style="width: 58px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: flex-start; cursor: default"><span style="display: flex; align-items: center; justify-content: center; width: 100%; height: 26px; border: 1px solid #7e2210; border-top: 0; border-bottom-right-radius: 7px; background: linear-gradient(180deg, #f7c6ba 0%, #e8806a 50%, #cf3d22 51%, #ea6f52 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,0.6)"><svg aria-hidden="true" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"></path></svg></span></button>
+</div>
+</div>
+</header>
+
+<div style="position: relative; z-index: 1; flex: 1; display: flex; flex-wrap: wrap; align-items: stretch; gap: 16px; padding: 16px">
+
+<nav aria-label="{{t.navLabel}}" style="flex: 1 1 76px; display: flex; flex-wrap: wrap; align-content: flex-start; justify-content: center; gap: 8px; padding: 12px 10px; background: linear-gradient(180deg, rgba(255,255,255,0.76), rgba(255,255,255,0.52)); border: 1px solid rgba(255,255,255,0.95); border-radius: 18px; box-shadow: 0 14px 34px rgba(3,58,104,0.16), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<a href="Main.dc.html" aria-label="{{t.library}}" title="{{t.library}}" class="navi" style="flex: 0 0 52px; height: 52px; display: flex; align-items: center; justify-content: center; border-radius: 14px; border: 1px solid transparent"><span aria-hidden="true" style="position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 50% 120%, #92f1ff 0%, #1aa6e6 52%, #0a62a6 100%); border: 1px solid #0a5592; box-shadow: 0 2px 4px rgba(0,60,110,0.3)"><span style="position: absolute; left: 3px; right: 3px; top: 1px; height: 48%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="M5 4.5h3.5v15H5zM10.5 4.5H14v15h-3.5zM16 6l3.3-.9 3 13.2-3.3.9z"></path></svg></span></a>
+<a href="Highlights.dc.html" aria-label="{{t.highlights}}" title="{{t.highlights}}" class="navi" style="flex: 0 0 52px; height: 52px; display: flex; align-items: center; justify-content: center; border-radius: 14px; border: 1px solid transparent"><span aria-hidden="true" style="position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 50% 120%, #fff3a8 0%, #f6b21f 52%, #c46f05 100%); border: 1px solid #a65d06; box-shadow: 0 2px 4px rgba(110,60,0,0.3)"><span style="position: absolute; left: 3px; right: 3px; top: 1px; height: 48%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="M14.5 4.5l5 5L11 18H6v-5z"></path><path d="M4 21h9"></path></svg></span></a>
+<a href="Insights.dc.html" aria-current="page" aria-label="{{t.insights}}" title="{{t.insights}}" style="flex: 0 0 52px; height: 52px; display: flex; align-items: center; justify-content: center; border-radius: 14px; background: linear-gradient(180deg, #f4fcff 0%, #d6f0fd 49%, #b9e4fa 50%, #d3f0fd 100%); border: 1px solid #7fc3ea; box-shadow: inset 0 1px 0 #ffffff, 0 2px 6px rgba(0,80,140,0.14)"><span aria-hidden="true" style="position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 50% 120%, #9ffff0 0%, #19c2b4 52%, #0a7f86 100%); border: 1px solid #0a6e74; box-shadow: 0 2px 4px rgba(0,80,80,0.3)"><span style="position: absolute; left: 3px; right: 3px; top: 1px; height: 48%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" style="position: relative"><path d="M5 20v-6M12 20V6M19 20v-9"></path></svg></span></a>
+<a href="Settings.dc.html" aria-label="{{t.settings}}" title="{{t.settings}}" class="navi" style="flex: 0 0 52px; height: 52px; display: flex; align-items: center; justify-content: center; border-radius: 14px; border: 1px solid transparent"><span aria-hidden="true" style="position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 50% 120%, #ffffff 0%, #c3d3e1 52%, #7a90a4 100%); border: 1px solid #5b7084; box-shadow: 0 2px 4px rgba(20,40,60,0.3)"><span style="position: absolute; left: 3px; right: 3px; top: 1px; height: 48%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.95), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#163049" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="M19.5 10A8 8 0 0 0 5.6 7.2"></path><path d="M5 3.5v4h4"></path><path d="M4.5 14a8 8 0 0 0 13.9 2.8"></path><path d="M19 20.5v-4h-4"></path></svg></span></a>
+<span aria-hidden="true" style="flex: 0 0 44px; height: 1px; margin: 4px 0; background: rgba(10,70,120,0.2)"></span>
+<a href="Reader.dc.html" aria-label="吾輩は猫である" title="吾輩は猫である" class="navi" style="flex: 0 0 52px; height: 64px; display: flex; align-items: center; justify-content: center; border-radius: 14px; border: 1px solid transparent"><span aria-hidden="true" style="width: 30px; height: 44px; border-radius: 3px 5px 5px 3px; background: linear-gradient(165deg, #fff7e6, #e9b871); box-shadow: 0 2px 5px rgba(0,40,80,0.3)"></span></a>
+<a href="VNMode.dc.html" aria-label="羅生門 · VN" title="羅生門" class="navi" style="flex: 0 0 52px; height: 64px; display: flex; align-items: center; justify-content: center; border-radius: 14px; border: 1px solid transparent"><span aria-hidden="true" style="width: 30px; height: 44px; border-radius: 3px 5px 5px 3px; background: linear-gradient(180deg, #2a0b08, #7a2116 55%, #c9492e); box-shadow: 0 2px 5px rgba(0,40,80,0.3)"></span></a>
+<a href="Manga.dc.html" aria-label="空色ポスト 1 · OCR" title="空色ポスト 1" class="navi" style="flex: 0 0 52px; height: 64px; display: flex; align-items: center; justify-content: center; border-radius: 14px; border: 1px solid transparent"><span aria-hidden="true" style="width: 30px; height: 44px; border-radius: 3px 5px 5px 3px; background: linear-gradient(180deg, #2aa8ec, #8fd8fa 60%, #e9f9ff); box-shadow: 0 2px 5px rgba(0,40,80,0.3)"></span></a>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 18px; background: linear-gradient(180deg, rgba(255,255,255,0.84), rgba(255,255,255,0.6)); border: 1px solid rgba(255,255,255,0.95); border-radius: 18px; box-shadow: 0 14px 34px rgba(3,58,104,0.14), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<div style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+<h1 style="margin: 0; font-size: 26px; font-weight: 700; line-height: 1.15; text-shadow: 0 1px 0 rgba(255,255,255,0.9)">{{t.insights}}</h1>
+<span style="font-size: 13px; color: #31506a">{{t.subtitle}}</span>
+</div>
+<div role="group" aria-label="{{t.langFilter}}" style="margin-left: auto; display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,0.6); border: 1px solid #a7cfe8">
+<sc-for list="{{langTabs}}" as="lt" hint-placeholder-count="3">
+<button type="button" aria-pressed="{{lt.pressed}}" onClick="{{lt.pick}}" class="gel" style="height: 44px; padding: 0 16px; border-radius: 999px; cursor: pointer; font-weight: 700; font-size: 13px; color: #0b2a45; background: {{lt.bg}}; border: 1px solid {{lt.border}}">{{lt.label}}</button>
+</sc-for>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 12px">
+<sc-for list="{{tiles}}" as="tl" hint-placeholder-count="6">
+<div style="display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: 16px; background: linear-gradient(180deg, rgba(255,255,255,0.86) 0%, rgba(255,255,255,0.62) 50%, rgba(240,249,255,0.56) 51%, rgba(255,255,255,0.66) 100%); border: 1px solid rgba(255,255,255,0.95); box-shadow: 0 10px 24px rgba(3,58,104,0.14), inset 0 1px 0 #ffffff; backdrop-filter: blur(14px)">
+<div style="display: flex; align-items: center; gap: 8px"><span aria-hidden="true" style="position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: {{tl.orb}}; border: 1px solid {{tl.orbEdge}}"><span style="position: absolute; left: 3px; right: 3px; top: 1px; height: 46%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="{{tl.icon}}"></path></svg></span><span style="font-size: 12.5px; font-weight: 700; color: #31506a">{{tl.label}}</span></div>
+<div style="display: flex; align-items: baseline; gap: 6px"><span style="font-family: 'M PLUS Rounded 1c', 'Segoe UI', sans-serif; font-weight: 800; font-size: 32px; line-height: 1.1">{{tl.value}}</span><span style="font-size: 13px; font-weight: 700; color: #31506a">{{tl.unit}}</span></div>
+<span style="font-size: 12px; color: #31506a">{{tl.sub}}</span>
+</div>
+</sc-for>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+
+<section aria-labelledby="week-title" style="flex: 2 1 460px; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; background: linear-gradient(180deg, rgba(255,255,255,0.86), rgba(255,255,255,0.64)); border: 1px solid rgba(255,255,255,0.95); border-radius: 18px; box-shadow: 0 14px 34px rgba(3,58,104,0.14), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px">
+<h2 id="week-title" style="margin: 0; font-size: 17px; font-weight: 700">{{t.weekTitle}}</h2>
+<div style="display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px">
+<sc-for list="{{legend}}" as="lg" hint-placeholder-count="3">
+<span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 12px; height: 12px; border-radius: 3px; background: {{lg.color}}"></span><span style="font-weight: 600">{{lg.name}}</span><span style="color: #31506a">{{lg.total}}</span></span>
+</sc-for>
+</div>
+<button type="button" aria-pressed="{{tablePressed}}" onClick="{{toggleTable}}" class="gel" style="margin-left: auto; height: 44px; padding: 0 16px; border-radius: 999px; cursor: pointer; font-size: 13px; font-weight: 600; color: #0b2a45; background: linear-gradient(180deg, #ffffff 0%, #eef5fa 48%, #dbe7f0 52%, #eaf3f9 100%); border: 1px solid #9fb9cc">{{tableLabel}}</button>
+</div>
+
+<sc-if value="{{showChart}}" hint-placeholder-val="{{ true }}">
+<div style="position: relative; display: flex; gap: 10px">
+<div aria-hidden="true" style="flex: none; position: relative; width: 30px; height: 236px; font-size: 11.5px; color: #31506a">
+<sc-for list="{{ticks}}" as="tk" hint-placeholder-count="5"><span style="position: absolute; right: 0; bottom: {{tk.pos}}px; transform: translateY(50%)">{{tk.label}}</span></sc-for>
+</div>
+<div style="position: relative; flex: 1; min-width: 0; height: 236px">
+<div aria-hidden="true" style="position: absolute; inset: 0 0 36px 0">
+<sc-for list="{{ticks}}" as="tk" hint-placeholder-count="5"><span style="position: absolute; left: 0; right: 0; bottom: {{tk.pos}}px; border-top: 1px solid {{tk.line}}"></span></sc-for>
+</div>
+<div style="position: absolute; inset: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{days}}" as="d" hint-placeholder-count="7">
+<button type="button" class="col" aria-label="{{d.aria}}" onMouseEnter="{{d.enter}}" onMouseLeave="{{leave}}" onFocus="{{d.enter}}" onBlur="{{leave}}" style="position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 236px; padding: 0 0 36px; border: 0; border-radius: 10px; background: {{d.hoverBg}}; cursor: default">
+<sc-if value="{{d.active}}" hint-placeholder-val="{{ false }}">
+<span style="position: absolute; z-index: 3; bottom: calc(36px + {{d.h}}px + 30px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 3px; min-width: 150px; padding: 8px 10px; border-radius: 10px; text-align: left; font-size: 12px; color: #0b2a45; background: #ffffff; border: 1px solid #b9dcef; box-shadow: 0 10px 24px rgba(3,45,85,0.22)"><strong style="font-size: 12.5px">{{d.full}}</strong><sc-for list="{{d.rows}}" as="rw" hint-placeholder-count="3"><span style="display: flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 3px; background: {{rw.color}}"></span><span style="flex: 1">{{rw.name}}</span><strong>{{rw.v}}</strong></span></sc-for></span>
+</sc-if>
+<span style="font-family: 'M PLUS Rounded 1c', 'Segoe UI', sans-serif; font-weight: 800; font-size: 13px; margin-bottom: 4px">{{d.totalLabel}}</span>
+<span class="barwrap" style="display: flex; flex-direction: column-reverse; gap: 2px; width: min(46px, 70%); height: {{d.h}}px; border-radius: 6px 6px 0 0; overflow: hidden; border: {{d.outline}}">
+<sc-for list="{{d.segs}}" as="g" hint-placeholder-count="2"><span style="display: block; flex: none; height: {{g.h}}px; background: linear-gradient(90deg, rgba(255,255,255,0.38) 0%, rgba(255,255,255,0.08) 45%, rgba(255,255,255,0) 46%), {{g.color}}"></span></sc-for>
+</span>
+<span style="position: absolute; bottom: 8px; left: 0; right: 0; text-align: center; font-size: 12.5px; font-weight: {{d.weight}}; color: #0b2a45">{{d.label}}</span>
+</button>
+</sc-for>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{showTable}}" hint-placeholder-val="{{ false }}">
+<div style="overflow-x: auto; border-radius: 12px; border: 1px solid #c9e3f2; background: #ffffff">
+<div style="display: grid; grid-template-columns: minmax(110px, 1.4fr) repeat(4, minmax(80px, 1fr)); min-width: 480px; font-size: 13px">
+<span style="padding: 8px 12px; font-weight: 700; background: #eef7fc">{{t.day}}</span><span style="padding: 8px 12px; font-weight: 700; background: #eef7fc">{{t.thisPc}}</span><span style="padding: 8px 12px; font-weight: 700; background: #eef7fc">Xteink X4</span><span style="padding: 8px 12px; font-weight: 700; background: #eef7fc">M5PaperMono</span><span style="padding: 8px 12px; font-weight: 700; background: #eef7fc">{{t.total}}</span>
+<sc-for list="{{tableRows}}" as="tr" hint-placeholder-count="5"><span style="padding: 8px 12px; border-top: 1px solid #e3eff6">{{tr.day}}</span><span style="padding: 8px 12px; border-top: 1px solid #e3eff6">{{tr.pc}}</span><span style="padding: 8px 12px; border-top: 1px solid #e3eff6">{{tr.x4}}</span><span style="padding: 8px 12px; border-top: 1px solid #e3eff6">{{tr.m5}}</span><span style="padding: 8px 12px; border-top: 1px solid #e3eff6; font-weight: 700">{{tr.total}}</span></sc-for>
+</div>
+</div>
+</sc-if>
+</section>
+
+<section aria-labelledby="board-title" style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px; color: #ffffff; border-radius: 18px; background: linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0.04) 22%, rgba(255,255,255,0) 23%), linear-gradient(180deg, #1d2a3a 0%, #0e1621 100%); border: 1px solid #3b5068; box-shadow: 0 14px 34px rgba(3,30,60,0.35), inset 0 1px 0 rgba(255,255,255,0.35)">
+<div style="display: flex; align-items: center; gap: 10px">
+<h2 id="board-title" style="margin: 0; font-size: 17px; font-weight: 700">{{t.boardTitle}}</h2>
+<span style="margin-left: auto; font-size: 12px; color: #a9c4dc">{{t.boardSub}}</span>
+</div>
+<sc-for list="{{board}}" as="row" hint-placeholder-count="3">
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px">
+<span style="font-size: 12.5px; font-weight: 700; letter-spacing: 0.1em; color: #a9c4dc">{{row.label}}</span>
+<span role="img" aria-label="{{row.aria}}" style="display: flex; gap: 4px">
+<sc-for list="{{row.chars}}" as="c" hint-placeholder-count="3"><span class="flap" style="position: relative; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 44px; border-radius: 6px; font-family: 'Segoe UI', 'Noto Sans JP', sans-serif; font-weight: 800; font-size: 26px; font-variant-numeric: tabular-nums; color: #ffd36b; background: linear-gradient(180deg, #303c4b 0%, #1f2833 49%, #121920 50%, #1c242e 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,0.2), 0 2px 4px rgba(0,0,0,0.55); animation-delay: {{c.delay}}">{{c.ch}}<span aria-hidden="true" style="position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: rgba(0,0,0,0.75)"></span></span></sc-for>
+</span>
+</div>
+</sc-for>
+
+</section>
+
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+
+<section aria-labelledby="cal-title" style="flex: 2 1 460px; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; background: linear-gradient(180deg, rgba(255,255,255,0.86), rgba(255,255,255,0.64)); border: 1px solid rgba(255,255,255,0.95); border-radius: 18px; box-shadow: 0 14px 34px rgba(3,58,104,0.14), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px">
+<h2 id="cal-title" style="margin: 0; font-size: 17px; font-weight: 700">{{t.calTitle}}</h2>
+<span style="font-size: 12.5px; color: #31506a">{{t.calSub}}</span>
+</div>
+<p aria-live="polite" style="margin: 0; min-height: 20px; font-size: 13px; font-weight: 600">{{calCaption}}</p>
+<div style="overflow-x: auto; padding-bottom: 4px">
+<div style="display: flex; gap: 6px; min-width: 640px">
+<div aria-hidden="true" style="flex: none; display: grid; grid-template-rows: 16px repeat(7, 18px); gap: 4px; font-size: 11px; color: #31506a">
+<span></span><span>{{t.mon}}</span><span></span><span>{{t.wed}}</span><span></span><span>{{t.fri}}</span><span></span><span></span>
+</div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 4px">
+<div aria-hidden="true" style="display: grid; grid-template-columns: repeat(26, minmax(0, 1fr)); gap: 4px; height: 16px; font-size: 11px; color: #31506a">
+<sc-for list="{{months}}" as="mo" hint-placeholder-count="26"><span style="white-space: nowrap; overflow: visible">{{mo.label}}</span></sc-for>
+</div>
+<div style="display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 18px); grid-template-columns: repeat(26, minmax(0, 1fr)); gap: 4px">
+<sc-for list="{{cells}}" as="ce" hint-placeholder-count="182"><span class="cell" onMouseEnter="{{ce.enter}}" style="display: block; border-radius: 4px; background: {{ce.bg}}; border: 1px solid {{ce.edge}}"></span></sc-for>
+</div>
+</div>
+</div>
+</div>
+<div aria-hidden="true" style="display: flex; align-items: center; justify-content: flex-end; gap: 4px; font-size: 11.5px; color: #31506a">
+<span style="margin-right: 4px">{{t.less}}</span>
+<span style="width: 14px; height: 14px; border-radius: 3px; background: #e8f2f8; border: 1px solid #cfe1ec"></span><span style="width: 14px; height: 14px; border-radius: 3px; background: #bfe6f8"></span><span style="width: 14px; height: 14px; border-radius: 3px; background: #7fcdf2"></span><span style="width: 14px; height: 14px; border-radius: 3px; background: #2ea4e0"></span><span style="width: 14px; height: 14px; border-radius: 3px; background: #0b6fae"></span>
+<span style="margin-left: 4px">{{t.more}}</span>
+</div>
+</section>
+
+<section aria-labelledby="dev-title" style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; background: linear-gradient(180deg, rgba(255,255,255,0.86), rgba(255,255,255,0.64)); border: 1px solid rgba(255,255,255,0.95); border-radius: 18px; box-shadow: 0 14px 34px rgba(3,58,104,0.14), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<h2 id="dev-title" style="margin: 0; font-size: 17px; font-weight: 700">{{t.devTitle}}</h2>
+<sc-for list="{{devices}}" as="dv" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: rgba(255,255,255,0.65); border: 1px solid rgba(255,255,255,0.95)">
+<span aria-hidden="true" style="flex: none; width: 12px; height: 32px; border-radius: 4px; background: linear-gradient(90deg, rgba(255,255,255,0.38) 0%, rgba(255,255,255,0) 50%), {{dv.color}}"></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3"><span style="font-weight: 700">{{dv.name}}</span><span style="font-size: 12px; color: #31506a">{{dv.sub}}</span></span>
+<span style="font-family: 'M PLUS Rounded 1c', 'Segoe UI', sans-serif; font-weight: 800; font-size: 17px">{{dv.mins}}</span>
+</div>
+</sc-for>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto">
+<button type="button" onClick="{{syncNow}}" class="gel" style="flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 14px; border-radius: 999px; cursor: pointer; font-weight: 700; font-size: 13px; color: #062b47; background: linear-gradient(180deg, #f2fbff 0%, #bfe9fd 48%, #79cdf5 52%, #a6e2fb 100%); border: 1px solid #2f8fc6; box-shadow: inset 0 1px 0 #ffffff"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#062b47" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 10A8 8 0 0 0 5.6 7.2"></path><path d="M5 3.5v4h4"></path><path d="M4.5 14a8 8 0 0 0 13.9 2.8"></path><path d="M19 20.5v-4h-4"></path></svg>{{syncLabel}}</button>
+<button type="button" class="gel" style="flex: 1 1 auto; height: 44px; padding: 0 14px; border-radius: 999px; cursor: pointer; font-weight: 600; font-size: 13px; color: #0b2a45; background: linear-gradient(180deg, #ffffff 0%, #eef5fa 48%, #dbe7f0 52%, #eaf3f9 100%); border: 1px solid #9fb9cc">{{t.restore}}</button>
+</div>
+</section>
+
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+
+<section aria-labelledby="books-title" style="flex: 2 1 460px; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; background: linear-gradient(180deg, rgba(255,255,255,0.86), rgba(255,255,255,0.64)); border: 1px solid rgba(255,255,255,0.95); border-radius: 18px; box-shadow: 0 14px 34px rgba(3,58,104,0.14), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<h2 id="books-title" style="margin: 0; font-size: 17px; font-weight: 700">{{t.booksTitle}}</h2>
+<div style="overflow-x: auto">
+<div style="display: grid; grid-template-columns: minmax(180px, 2.2fr) repeat(5, minmax(76px, 1fr)); min-width: 640px; font-size: 13px">
+<span style="padding: 6px 8px; font-size: 12px; font-weight: 700; color: #31506a">{{t.colBook}}</span><span style="padding: 6px 8px; font-size: 12px; font-weight: 700; color: #31506a">{{t.colProgress}}</span><span style="padding: 6px 8px; font-size: 12px; font-weight: 700; color: #31506a">{{t.colTime}}</span><span style="padding: 6px 8px; font-size: 12px; font-weight: 700; color: #31506a">{{t.colRead}}</span><span style="padding: 6px 8px; font-size: 12px; font-weight: 700; color: #31506a">{{t.colSpeed}}</span><span style="padding: 6px 8px; font-size: 12px; font-weight: 700; color: #31506a">{{t.colLookups}}</span>
+<sc-for list="{{books}}" as="b" hint-placeholder-count="5">
+<span style="display: flex; align-items: center; gap: 10px; padding: 8px; border-top: 1px solid rgba(10,70,120,0.12)"><span aria-hidden="true" style="flex: none; width: 22px; height: 32px; border-radius: 2px 4px 4px 2px; background: {{b.cover}}; box-shadow: 0 1px 3px rgba(0,30,60,0.3)"></span><span style="display: flex; flex-direction: column; line-height: 1.3; min-width: 0"><span lang="{{b.lang}}" style="font-weight: 700">{{b.title}}</span><span style="font-size: 11.5px; color: #31506a">{{b.note}}</span></span></span>
+<span style="display: flex; align-items: center; padding: 8px; border-top: 1px solid rgba(10,70,120,0.12); font-weight: 600">{{b.progress}}</span>
+<span style="display: flex; align-items: center; padding: 8px; border-top: 1px solid rgba(10,70,120,0.12)">{{b.time}}</span>
+<span style="display: flex; align-items: center; padding: 8px; border-top: 1px solid rgba(10,70,120,0.12)">{{b.amount}}</span>
+<span style="display: flex; align-items: center; padding: 8px; border-top: 1px solid rgba(10,70,120,0.12)">{{b.speed}}</span>
+<span style="display: flex; align-items: center; padding: 8px; border-top: 1px solid rgba(10,70,120,0.12)">{{b.lookups}}</span>
+</sc-for>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="done-title" style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; border-radius: 18px; background: linear-gradient(180deg, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0.7) 48%, rgba(232,250,214,0.66) 52%, rgba(214,245,186,0.7) 100%); border: 1px solid rgba(255,255,255,0.95); box-shadow: 0 14px 34px rgba(30,90,20,0.16), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<div style="display: flex; align-items: center; gap: 12px">
+<span aria-hidden="true" style="position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%; background: radial-gradient(circle at 50% 120%, #e8ffa8 0%, #6cc82c 50%, #2f8a12 100%); border: 1px solid #2a7a10; box-shadow: 0 3px 8px rgba(40,110,10,0.35)"><span style="position: absolute; left: 5px; right: 5px; top: 2px; height: 46%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg></span>
+<div style="display: flex; flex-direction: column; line-height: 1.25"><h2 id="done-title" style="margin: 0; font-size: 17px; font-weight: 700">{{t.doneTitle}}</h2><span style="font-size: 12.5px; color: #2c4a1a">{{t.doneDate}}</span></div>
+</div>
+<div style="display: flex; gap: 14px; align-items: center">
+<span aria-hidden="true" style="flex: none; width: 58px; height: 82px; border-radius: 3px 7px 7px 3px; background: linear-gradient(180deg, #fff4f7 0%, #fbd3df 60%, #f2a9bf 100%); box-shadow: 0 6px 14px rgba(60,20,40,0.3)"></span>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; flex: 1">
+<div style="display: flex; flex-direction: column"><span style="font-family: 'M PLUS Rounded 1c', 'Segoe UI', sans-serif; font-weight: 800; font-size: 20px">19h 08m</span><span style="font-size: 12px; color: #2c4a1a">{{t.over23}}</span></div>
+<div style="display: flex; flex-direction: column"><span style="font-family: 'M PLUS Rounded 1c', 'Segoe UI', sans-serif; font-weight: 800; font-size: 20px">9,400</span><span style="font-size: 12px; color: #2c4a1a">{{t.charsPerHour}}</span></div>
+<div style="display: flex; flex-direction: column"><span style="font-family: 'M PLUS Rounded 1c', 'Segoe UI', sans-serif; font-weight: 800; font-size: 20px">1,284</span><span style="font-size: 12px; color: #2c4a1a">{{t.lookupsLabel}}</span></div>
+<div style="display: flex; flex-direction: column"><span style="font-family: 'M PLUS Rounded 1c', 'Segoe UI', sans-serif; font-weight: 800; font-size: 20px">58</span><span style="font-size: 12px; color: #2c4a1a">{{t.cardsMined}}</span></div>
+</div>
+</div>
+<button type="button" class="gel" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; border-radius: 999px; cursor: pointer; font-weight: 700; font-size: 13px; color: #173d02; background: linear-gradient(180deg, #f6ffe6 0%, #d3f5a4 48%, #a3e05a 52%, #c5f084 100%); border: 1px solid #5ea52a; box-shadow: inset 0 1px 0 #ffffff">{{t.share}}</button>
+</section>
+
+</div>
+</main>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["en","ja"],"default":"en","section":"Language"},"$preview":{"width":1440,"height":1380}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { lang: null, filter: 'all', hover: null, cell: null, table: false, onSleep: true, synced: false };
+  }
+  componentDidUpdate(prevProps) {
+    if (prevProps.lang !== this.props.lang && this.state.lang) this.setState({ lang: null });
+  }
+  strings() {
+    return {
+      en: {
+        search: 'Search books, highlights, dictionary…', synced: 'Synced 2 min ago', langLabel: 'Interface language', navLabel: 'Main',
+        library: 'Library', highlights: 'Highlights & Anki', insights: 'Insights', settings: 'Sync & settings',
+        minimize: 'Minimize', maximize: 'Maximize', close: 'Close',
+        subtitle: 'Matcha-compatible · this PC plus 2 Matcha devices',
+        langFilter: 'Book language', fAll: 'All languages', fJa: 'Japanese', fEn: 'English',
+        today: 'Today', streak: 'Streak', week: 'Minutes this week', finished: 'Books finished', best: 'Best day', speed: 'Reading speed',
+        min: 'min', days: 'days', books: 'books', goal: 'goal 60 min', since: (d) => 'since ' + d, monFri: 'Mon–Fri so far', in2026: 'in 2026',
+        weekTitle: 'This week by device', table: 'Table', chart: 'Chart', day: 'Day', total: 'Total', thisPc: 'This PC',
+        dayNames: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], todayLabel: 'Today', noData: 'not yet',
+        boardTitle: 'Reading board', boardSub: 'Matcha “Departures” style',
+        hoursRead: 'HOURS READ', dayStreak: 'DAY STREAK', minWeek: 'MIN THIS WEEK',
+        sleepScreen: 'Show on Matcha sleep screen',
+        calTitle: 'Reading calendar', calSub: '26 weeks · all languages · all devices',
+        mon: 'Mon', wed: 'Wed', fri: 'Fri', less: 'Less', more: 'More',
+        bestCaption: (d, v) => 'Best day: ' + d + ' · ' + v + ' min',
+        cellCaption: (d, v) => d + ' · ' + (v ? v + ' min' : 'no reading'),
+        months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+        devTitle: 'Synced devices', pcSub: 'Gromit Reader · just now', x4Sub: 'Matcha · 9 min ago', m5Sub: 'Matcha · 2 days ago',
+        syncNow: 'Sync now', syncedNow: 'Up to date', restore: 'Restore insights to a device',
+        booksTitle: 'Per book', colBook: 'Book', colProgress: 'Progress', colTime: 'Time', colRead: 'Read', colSpeed: 'Speed', colLookups: 'Lookups',
+        doneTitle: 'Finished こころ', doneDate: 'Oct 30 · Natsume Sōseki', over23: 'over 23 days', charsPerHour: 'chars per hour',
+        lookupsLabel: 'lookups', cardsMined: 'cards mined', share: 'Share summary',
+        perHour: 'chars/h', wpm: 'wpm', minsUnit: (v) => v + ' min'
+      },
+      ja: {
+        search: '本・ハイライト・辞書を検索…', synced: '2分前に同期', langLabel: '表示言語', navLabel: 'メイン',
+        library: 'ライブラリ', highlights: 'ハイライト・Anki', insights: '読書記録', settings: '同期・設定',
+        minimize: '最小化', maximize: '最大化', close: '閉じる',
+        subtitle: 'Matcha互換 · このPCとMatcha端末2台の合計',
+        langFilter: '本の言語', fAll: 'すべての言語', fJa: '日本語', fEn: '英語',
+        today: '今日', streak: '連続記録', week: '今週の読書', finished: '読了した本', best: '最高記録', speed: '読書速度',
+        min: '分', days: '日', books: '冊', goal: '目標 60分', since: (d) => d + 'から', monFri: '月〜金', in2026: '2026年',
+        weekTitle: '今週の端末別', table: '表', chart: 'グラフ', day: '曜日', total: '合計', thisPc: 'このPC',
+        dayNames: ['月', '火', '水', '木', '金', '土', '日'], todayLabel: '今日', noData: 'まだ',
+        boardTitle: '読書ボード', boardSub: 'Matcha「Departures」風',
+        hoursRead: '読書時間', dayStreak: '連続日数', minWeek: '今週の分数',
+        sleepScreen: 'Matchaのスリープ画面に表示',
+        calTitle: '読書カレンダー', calSub: '26週間 · 全言語 · 全端末',
+        mon: '月', wed: '水', fri: '金', less: '少', more: '多',
+        bestCaption: (d, v) => '最高記録：' + d + ' · ' + v + '分',
+        cellCaption: (d, v) => d + ' · ' + (v ? v + '分' : '読書なし'),
+        months: ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'],
+        devTitle: '同期した端末', pcSub: 'Gromit Reader · たった今', x4Sub: 'Matcha · 9分前', m5Sub: 'Matcha · 2日前',
+        syncNow: '今すぐ同期', syncedNow: '最新です', restore: '端末に記録を復元',
+        booksTitle: '本ごと', colBook: '本', colProgress: '進み具合', colTime: '時間', colRead: '読んだ量', colSpeed: '速度', colLookups: '検索',
+        doneTitle: '「こころ」読了', doneDate: '10月30日 · 夏目漱石', over23: '23日間で', charsPerHour: '字/時',
+        lookupsLabel: '回検索', cardsMined: '枚をAnkiへ', share: 'まとめを共有',
+        perHour: '字/時', wpm: '語/分', minsUnit: (v) => v + '分'
+      }
+    };
+  }
+  fmtDate(dt, lang) {
+    const en = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const ja = ['日', '月', '火', '水', '木', '金', '土'];
+    const mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    if (lang === 'ja') return (dt.getUTCMonth() + 1) + '月' + dt.getUTCDate() + '日(' + ja[dt.getUTCDay()] + ')';
+    return en[dt.getUTCDay()] + ', ' + mo[dt.getUTCMonth()] + ' ' + dt.getUTCDate();
+  }
+  calendar() {
+    if (this._cal) return this._cal;
+    const start = Date.UTC(2026, 4, 11);
+    const dayMs = 86400000;
+    const today = Date.UTC(2026, 10, 6);
+    const fixed = {};
+    fixed[Date.UTC(2026, 9, 19)] = 142;
+    fixed[Date.UTC(2026, 9, 25)] = 0;
+    const week = [58, 82, 47, 104, 36];
+    for (let i = 0; i < 5; i++) fixed[Date.UTC(2026, 10, 2) + i * dayMs] = week[i];
+    const streakEarly = [44, 71, 38, 90, 55, 63, 29];
+    for (let i = 0; i < 7; i++) fixed[Date.UTC(2026, 9, 26) + i * dayMs] = streakEarly[i];
+    let seed = 11;
+    const rnd = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+    const out = [];
+    for (let i = 0; i < 182; i++) {
+      const ts = start + i * dayMs;
+      const r1 = rnd();
+      const r2 = rnd();
+      let v;
+      if (ts > today) v = null;
+      else if (Object.prototype.hasOwnProperty.call(fixed, ts)) v = fixed[ts];
+      else v = r1 < 0.3 ? 0 : Math.round(12 + r2 * 96);
+      out.push({ ts: ts, v: v });
+    }
+    this._cal = out;
+    return out;
+  }
+  renderVals() {
+    const s = this.state;
+    const lang = s.lang || this.props.lang || 'en';
+    const all = this.strings();
+    const t = all[lang] || all.en;
+    const on = 'linear-gradient(180deg, #f2fbff 0%, #c9ecfd 48%, #94d7f7 52%, #bfe9fc 100%)';
+    const f = s.filter;
+    const colors = { pc: '#1676c0', x4: '#e8821e', m5: '#14a39a' };
+    const names = { pc: t.thisPc, x4: 'Xteink X4', m5: 'M5PaperMono' };
+    const data = {
+      all: { pc: [38, 52, 25, 70, 24], x4: [20, 18, 22, 24, 12], m5: [0, 12, 0, 10, 0] },
+      ja: { pc: [30, 40, 18, 58, 18], x4: [20, 18, 22, 24, 12], m5: [0, 12, 0, 10, 0] },
+      en: { pc: [8, 12, 7, 12, 6], x4: [0, 0, 0, 0, 0], m5: [0, 0, 0, 0, 0] }
+    }[f];
+    const stats = {
+      all: { today: 36, streak: 12, since: Date.UTC(2026, 9, 26), week: 327, finished: 7, best: 142, bestDay: Date.UTC(2026, 9, 19), speed: '8,900', speedUnit: t.perHour, hours: '186' },
+      ja: { today: 30, streak: 12, since: Date.UTC(2026, 9, 26), week: 282, finished: 5, best: 131, bestDay: Date.UTC(2026, 9, 19), speed: '8,900', speedUnit: t.perHour, hours: '158' },
+      en: { today: 6, streak: 5, since: Date.UTC(2026, 10, 2), week: 45, finished: 2, best: 48, bestDay: Date.UTC(2026, 8, 12), speed: '230', speedUnit: t.wpm, hours: '028' }
+    }[f];
+    const keys = ['pc', 'x4', 'm5'];
+    const totals = {};
+    keys.forEach((k) => { totals[k] = data[k].reduce((a, b) => a + b, 0); });
+    const dayTotals = [0, 1, 2, 3, 4].map((i) => keys.reduce((a, k) => a + data[k][i], 0));
+    const maxV = Math.max.apply(null, dayTotals.concat([1]));
+    const niceMax = Math.max(30, Math.ceil(maxV / 30) * 30);
+    const plotH = 200;
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map((p) => ({ pos: Math.round(p * plotH), label: String(Math.round(p * niceMax)), line: p === 0 ? 'rgba(11,42,69,0.35)' : 'rgba(11,42,69,0.1)' }));
+    const dayMs = 86400000;
+    const monday = Date.UTC(2026, 10, 2);
+    const days = t.dayNames.map((nm, i) => {
+      const future = i > 4;
+      const total = future ? 0 : dayTotals[i];
+      const segs = future ? [] : keys.filter((k) => data[k][i] > 0).map((k) => ({ h: Math.max(2, Math.round((data[k][i] / niceMax) * plotH) - 2), color: colors[k] }));
+      const h = future ? 10 : Math.round((total / niceMax) * plotH);
+      const full = this.fmtDate(new Date(monday + i * dayMs), lang);
+      return {
+        label: i === 4 ? t.todayLabel : nm,
+        weight: i === 4 ? '800' : '600',
+        h: h,
+        segs: segs,
+        totalLabel: future ? '' : String(total),
+        outline: future ? '1.5px dashed rgba(11,42,69,0.3)' : '0',
+        aria: full + ': ' + (future ? t.noData : keys.map((k) => names[k] + ' ' + data[k][i]).join(', ') + ' · ' + t.total + ' ' + total),
+        full: full + ' · ' + t.minsUnit(total),
+        rows: future ? [] : keys.map((k) => ({ name: names[k], v: data[k][i], color: colors[k] })),
+        active: s.hover === i && !future,
+        hoverBg: s.hover === i ? 'rgba(160,215,245,0.25)' : 'transparent',
+        enter: () => this.setState({ hover: i })
+      };
+    });
+    const tableRows = [0, 1, 2, 3, 4].map((i) => ({ day: this.fmtDate(new Date(monday + i * dayMs), lang), pc: data.pc[i], x4: data.x4[i], m5: data.m5[i], total: dayTotals[i] }));
+    const legend = keys.map((k) => ({ name: names[k], total: t.minsUnit(totals[k]), color: colors[k] }));
+    const orbs = {
+      aqua: ['radial-gradient(circle at 50% 120%, #92f1ff 0%, #1aa6e6 52%, #0a62a6 100%)', '#0a5592'],
+      amber: ['radial-gradient(circle at 50% 120%, #fff3a8 0%, #f6b21f 52%, #c46f05 100%)', '#a65d06'],
+      lime: ['radial-gradient(circle at 50% 120%, #e8ffa8 0%, #6cc82c 52%, #2f8a12 100%)', '#2a7a10'],
+      teal: ['radial-gradient(circle at 50% 120%, #9ffff0 0%, #19c2b4 52%, #0a7f86 100%)', '#0a6e74']
+    };
+    const icons = {
+      clock: 'M12 6v6l4 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z',
+      flame: 'M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.6 1.2 2.5 2 2.5-.6-2.6.2-5.6 1-8z',
+      cal: 'M4 6h16v14H4zM4 10h16M9 3v4M15 3v4',
+      book: 'M4 5.5c2.7-1 5.3-1 8 .7 2.7-1.7 5.3-1.7 8-.7V19c-2.7-1-5.3-1-8 .7-2.7-1.7-5.3-1.7-8-.7z',
+      star: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z',
+      bolt: 'M13 3 5 13.5h6L10 21l9-11h-6z'
+    };
+    const tile = (label, value, unit, sub, orb, icon) => ({ label: label, value: value, unit: unit, sub: sub, orb: orbs[orb][0], orbEdge: orbs[orb][1], icon: icons[icon] });
+    const tiles = [
+      tile(t.today, String(stats.today), t.min, t.goal, 'aqua', 'clock'),
+      tile(t.streak, String(stats.streak), t.days, t.since(this.fmtDate(new Date(stats.since), lang)), 'amber', 'flame'),
+      tile(t.week, String(stats.week), t.min, t.monFri, 'teal', 'cal'),
+      tile(t.finished, String(stats.finished), t.books, t.in2026, 'lime', 'book'),
+      tile(t.best, String(stats.best), t.min, this.fmtDate(new Date(stats.bestDay), lang), 'amber', 'star'),
+      tile(t.speed, stats.speed, stats.speedUnit, f === 'en' ? t.fEn : (f === 'ja' ? t.fJa : t.fJa + ' · ' + t.fEn + ' 230 ' + t.wpm), 'aqua', 'bolt')
+    ];
+    const pad3 = (n) => ('000' + n).slice(-3);
+    const boardRows = [[t.hoursRead, stats.hours], [t.dayStreak, pad3(stats.streak)], [t.minWeek, pad3(stats.week)]];
+    let k = 0;
+    const board = boardRows.map((r) => ({
+      label: r[0],
+      aria: r[0] + ' ' + Number(r[1]),
+      chars: String(r[1]).split('').map((ch) => ({ ch: ch, delay: ((k++) * 0.07).toFixed(2) + 's' }))
+    }));
+    const cal = this.calendar();
+    const ramp = ['#e8f2f8', '#bfe6f8', '#7fcdf2', '#2ea4e0', '#0b6fae'];
+    const level = (v) => (v === 0 ? 0 : v <= 30 ? 1 : v <= 60 ? 2 : v <= 95 ? 3 : 4);
+    const cells = cal.map((c, i) => ({
+      bg: c.v === null ? 'transparent' : ramp[level(c.v)],
+      edge: c.v === null ? 'rgba(11,42,69,0.18)' : (c.v === 0 ? '#cfe1ec' : 'rgba(255,255,255,0.6)'),
+      enter: () => this.setState({ cell: i })
+    }));
+    const months = [];
+    let lastMonth = -1;
+    for (let w = 0; w < 26; w++) {
+      const d = new Date(cal[w * 7].ts);
+      const m = d.getUTCMonth();
+      months.push({ label: m !== lastMonth ? t.months[m] : '' });
+      lastMonth = m;
+    }
+    const hovered = s.cell !== null ? cal[s.cell] : null;
+    const calCaption = hovered && hovered.v !== null ? t.cellCaption(this.fmtDate(new Date(hovered.ts), lang), hovered.v) : t.bestCaption(this.fmtDate(new Date(Date.UTC(2026, 9, 19)), lang), 142);
+    const devices = keys.map((key) => ({ name: key === 'pc' ? t.thisPc + ' · Gromit Reader' : names[key], sub: key === 'pc' ? t.pcSub : (key === 'x4' ? t.x4Sub : t.m5Sub), mins: t.minsUnit(totals[key]), color: colors[key] }));
+    const bookRows = [
+      { id: 'neko', lang: 'ja', title: '吾輩は猫である', note: t.thisPc, cover: 'linear-gradient(165deg, #fff7e6, #e9b871)', progress: '34%', time: '13h 02m', amount: '115,600', speed: '8,870', lookups: '214', in: ['all', 'ja'] },
+      { id: 'kokoro', lang: 'ja', title: 'こころ', note: t.thisPc + ' · ' + (lang === 'ja' ? '読了' : 'finished'), cover: 'linear-gradient(180deg, #fff4f7, #f2a9bf)', progress: '100%', time: '19h 08m', amount: '180,000', speed: '9,400', lookups: '1,284', in: ['all', 'ja'] },
+      { id: 'melos', lang: 'ja', title: '走れメロス', note: 'M5PaperMono · Matcha', cover: 'linear-gradient(180deg, #f2ffd9, #6dbb34)', progress: '58%', time: '2h 10m', amount: '—', speed: '—', lookups: '—', in: ['all', 'ja'] },
+      { id: 'ginga', lang: 'ja', title: '銀河鉄道の夜', note: 'Xteink X4 · Matcha', cover: 'linear-gradient(180deg, #050d2a, #2b5ca8)', progress: '12%', time: '1h 05m', amount: '—', speed: '—', lookups: '—', in: ['all', 'ja'] },
+      { id: 'alice', lang: 'en', title: 'Alice’s Adventures in Wonderland', note: t.thisPc, cover: 'linear-gradient(165deg, #e8fbff, #46b6df)', progress: '21%', time: '3h 20m', amount: lang === 'ja' ? '6,100語' : '6,100 words', speed: '230 ' + t.wpm, lookups: '41', in: ['all', 'en'] }
+    ];
+    const books = bookRows.filter((b) => b.in.indexOf(f) !== -1).map((b) => Object.assign({}, b, { speed: b.speed === '—' || b.lang === 'en' ? b.speed : b.speed + ' ' + t.perHour }));
+    const langTabs = [['all', t.fAll], ['ja', t.fJa], ['en', t.fEn]].map((x) => ({
+      label: x[1],
+      pressed: f === x[0] ? 'true' : 'false',
+      bg: f === x[0] ? on : 'transparent',
+      border: f === x[0] ? '#4ea7d8' : 'transparent',
+      pick: () => this.setState({ filter: x[0], hover: null })
+    }));
+    return {
+      t: t,
+      langCode: lang,
+      enPressed: lang === 'en' ? 'true' : 'false',
+      jaPressed: lang === 'ja' ? 'true' : 'false',
+      enBg: lang === 'en' ? on : 'transparent',
+      jaBg: lang === 'ja' ? on : 'transparent',
+      enBorder: lang === 'en' ? '#4ea7d8' : 'transparent',
+      jaBorder: lang === 'ja' ? '#4ea7d8' : 'transparent',
+      setEn: () => this.setState({ lang: 'en' }),
+      setJa: () => this.setState({ lang: 'ja' }),
+      langTabs: langTabs,
+      tiles: tiles,
+      legend: legend,
+      ticks: ticks,
+      days: days,
+      leave: () => this.setState({ hover: null }),
+      showChart: !s.table,
+      showTable: s.table,
+      tablePressed: s.table ? 'true' : 'false',
+      tableLabel: s.table ? t.chart : t.table,
+      toggleTable: () => this.setState({ table: !s.table }),
+      tableRows: tableRows,
+      board: board,
+      onSleep: s.onSleep,
+      toggleSleep: () => this.setState({ onSleep: !s.onSleep }),
+      cells: cells,
+      months: months,
+      calCaption: calCaption,
+      devices: devices,
+      syncNow: () => this.setState({ synced: true }),
+      syncLabel: s.synced ? t.syncedNow : t.syncNow,
+      books: books
+    };
+  }
+}
+</script>
+</body>
+</html>

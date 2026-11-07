@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gromit Reader — Library</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&amp;family=Noto+Sans+JP:wght@400;500;700&amp;family=Noto+Serif+JP:wght@500;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0a5f9e}a:hover{color:#063f6b}
+button{font:inherit}
+:focus-visible{outline:3px solid #0a84d6;outline-offset:2px}
+.gel{transition:filter .15s ease}
+.gel:hover{filter:brightness(1.06) saturate(1.1)}
+.gel:active{filter:brightness(.94)}
+.navi{transition:background-color .15s ease,border-color .15s ease}
+.navi:hover{background-color:rgba(255,255,255,.62);border-color:rgba(255,255,255,.95)}
+.lift{transition:transform .25s ease}
+.lift:hover{transform:translateY(-4px)}
+.reflect{-webkit-box-reflect:below 3px linear-gradient(transparent 70%,rgba(255,255,255,.34))}
+@keyframes shimmer{0%{transform:translateX(-130%)}100%{transform:translateX(330%)}}
+.shimmer{animation:shimmer 2.8s ease-in-out infinite}
+@keyframes drift{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
+.drift{animation:drift 9s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.shimmer,.drift{animation:none}.lift:hover{transform:none}}
+</style>
+</helmet>
+<div lang="{{langCode}}" style="position: relative; min-height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: #9ad9f6; color: #0b2a45; font-family: 'Segoe UI', 'Yu Gothic UI', 'Meiryo UI', 'Noto Sans JP', system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+
+<svg aria-hidden="true" viewBox="0 0 1440 960" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; width: 100%; height: 100%; display: block">
+<defs>
+<linearGradient id="bgSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0a78c8"/><stop offset="0.38" stop-color="#4cbcf0"/><stop offset="0.7" stop-color="#b6e8fc"/><stop offset="1" stop-color="#ecfbff"/></linearGradient>
+<radialGradient id="bgSun" cx="0.86" cy="0.04" r="0.55"><stop offset="0" stop-color="#ffffff" stop-opacity="1"/><stop offset="0.18" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="0.5" stop-color="#e6f8ff" stop-opacity="0.15"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+<linearGradient id="bgHillA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c8f38c"/><stop offset="1" stop-color="#5fb52e"/></linearGradient>
+<linearGradient id="bgHillB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fdc4f"/><stop offset="1" stop-color="#2f8a1c"/></linearGradient>
+<linearGradient id="bgRibbon" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+<radialGradient id="bgBubble" cx="0.32" cy="0.28" r="0.75"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="0.22" stop-color="#ffffff" stop-opacity="0.25"/><stop offset="0.7" stop-color="#d8f6ff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.6"/></radialGradient>
+</defs>
+<rect width="1440" height="960" fill="url(#bgSky)"/>
+<rect width="1440" height="960" fill="url(#bgSun)"/>
+<g fill="#ffffff">
+<g opacity="0.9"><ellipse cx="250" cy="300" rx="170" ry="40"/><ellipse cx="300" cy="270" rx="96" ry="56"/><ellipse cx="200" cy="282" rx="70" ry="42"/><ellipse cx="380" cy="292" rx="64" ry="34"/></g>
+<g opacity="0.7"><ellipse cx="1040" cy="410" rx="150" ry="32"/><ellipse cx="1090" cy="386" rx="80" ry="44"/><ellipse cx="1000" cy="394" rx="58" ry="32"/></g>
+<g opacity="0.5"><ellipse cx="640" cy="180" rx="110" ry="22"/><ellipse cx="670" cy="164" rx="56" ry="28"/></g>
+</g>
+<path d="M-80 640 C 260 520 620 760 980 610 S 1380 520 1520 560" fill="none" stroke="url(#bgRibbon)" stroke-width="70" opacity="0.55"/>
+<path d="M-80 690 C 300 560 660 800 1000 650 S 1400 570 1520 610" fill="none" stroke="url(#bgRibbon)" stroke-width="10" opacity="0.9"/>
+<path d="M0 790 C 260 710 560 720 840 780 C 1080 830 1280 800 1440 750 L1440 960 L0 960 Z" fill="url(#bgHillA)"/>
+<path d="M0 880 C 300 820 600 830 860 885 C 1100 935 1300 900 1440 870 L1440 960 L0 960 Z" fill="url(#bgHillB)"/>
+<g class="drift">
+<circle cx="1210" cy="250" r="54" fill="url(#bgBubble)" stroke="#ffffff" stroke-opacity="0.75" stroke-width="1.5"/>
+<circle cx="1300" cy="360" r="26" fill="url(#bgBubble)" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1.2"/>
+<circle cx="120" cy="520" r="38" fill="url(#bgBubble)" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1.2"/>
+<circle cx="70" cy="420" r="16" fill="url(#bgBubble)" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1"/>
+<circle cx="760" cy="90" r="20" fill="url(#bgBubble)" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1"/>
+</g>
+</svg>
+
+<header style="position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; min-height: 64px; padding: 6px 0 6px 18px; background: linear-gradient(180deg, rgba(255,255,255,0.8) 0%, rgba(236,248,255,0.58) 50%, rgba(196,232,251,0.52) 51%, rgba(214,240,253,0.64) 100%); border-bottom: 1px solid rgba(255,255,255,0.95); box-shadow: 0 1px 0 rgba(4,70,124,0.16), 0 6px 18px rgba(4,70,124,0.1); backdrop-filter: blur(22px) saturate(1.6)">
+<div style="display: flex; align-items: center; gap: 10px">
+<span aria-hidden="true" style="position: relative; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%; background: radial-gradient(circle at 50% 118%, #9af3ff 0%, #18aee8 46%, #0563a6 100%); border: 1px solid #04558f; box-shadow: 0 2px 6px rgba(0,60,110,0.35)">
+<span style="position: absolute; left: 4px; right: 4px; top: 2px; height: 46%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.95), rgba(255,255,255,0.12))"></span>
+<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="M3 6.5c3-1.2 6-1.2 9 .8 3-2 6-2 9-.8V19c-3-1.2-6-1.2-9 .8-3-2-6-2-9-.8z"/><path d="M12 7.3v12.5"/></svg>
+</span>
+<span style="display: flex; align-items: baseline; gap: 6px"><span style="font-size: 19px; font-weight: 700; letter-spacing: -0.01em; text-shadow: 0 1px 0 rgba(255,255,255,0.9)">Gromit Reader</span></span>
+</div>
+<label style="flex: 1 1 240px; max-width: 520px; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; box-sizing: border-box; border-radius: 999px; background: linear-gradient(180deg, #ffffff, #f0f8fd); border: 1px solid #9cc8e4; box-shadow: inset 0 1px 3px rgba(0,50,90,0.16)">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#2f6b94" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+<input type="search" aria-label="{{t.search}}" placeholder="{{t.search}}" style="flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; color: #0b2a45">
+</label>
+<div style="margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<span style="display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 999px; background: linear-gradient(180deg, #ffffff, #e6f5fd); border: 1px solid #a9d5ee; font-size: 12.5px; font-weight: 600; color: #0b3a5c"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #eaffcf 0%, #52c726 55%, #2a8c10 100%); box-shadow: 0 0 6px rgba(82,199,38,0.85)"></span>{{t.synced}}</span>
+<div role="group" aria-label="{{t.langLabel}}" style="display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,0.6); border: 1px solid #a7cfe8; box-shadow: inset 0 1px 3px rgba(0,50,90,0.14)">
+<button type="button" aria-pressed="{{enPressed}}" onClick="{{setEn}}" class="gel" style="min-width: 54px; height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid {{enBorder}}; background: {{enBg}}; color: #0b2a45; font-weight: 700; font-size: 13px; cursor: pointer">EN</button>
+<button type="button" aria-pressed="{{jaPressed}}" onClick="{{setJa}}" lang="ja" class="gel" style="min-width: 64px; height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid {{jaBorder}}; background: {{jaBg}}; color: #0b2a45; font-weight: 700; font-size: 13px; cursor: pointer">日本語</button>
+</div>
+<div style="display: flex; align-self: flex-start; margin-top: -6px; margin-right: 8px">
+<button type="button" aria-label="{{t.minimize}}" style="width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: flex-start; cursor: default"><span style="display: flex; align-items: center; justify-content: center; width: 100%; height: 26px; border: 1px solid rgba(28,64,100,0.5); border-top: 0; border-right: 0; border-bottom-left-radius: 7px; background: linear-gradient(180deg, rgba(255,255,255,0.92) 0%, rgba(226,239,250,0.8) 50%, rgba(188,213,237,0.8) 51%, rgba(219,236,250,0.9) 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,0.9)"><svg aria-hidden="true" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="#18334d" stroke-width="2" stroke-linecap="round"><path d="M2.5 8.5h7"/></svg></span></button>
+<button type="button" aria-label="{{t.maximize}}" style="width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: flex-start; cursor: default"><span style="display: flex; align-items: center; justify-content: center; width: 100%; height: 26px; border: 1px solid rgba(28,64,100,0.5); border-top: 0; border-right: 0; background: linear-gradient(180deg, rgba(255,255,255,0.92) 0%, rgba(226,239,250,0.8) 50%, rgba(188,213,237,0.8) 51%, rgba(219,236,250,0.9) 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,0.9)"><svg aria-hidden="true" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="#18334d" stroke-width="1.8"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></span></button>
+<button type="button" aria-label="{{t.close}}" style="width: 58px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: flex-start; cursor: default"><span style="display: flex; align-items: center; justify-content: center; width: 100%; height: 26px; border: 1px solid #7e2210; border-top: 0; border-bottom-right-radius: 7px; background: linear-gradient(180deg, #f7c6ba 0%, #e8806a 50%, #cf3d22 51%, #ea6f52 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,0.6)"><svg aria-hidden="true" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg></span></button>
+</div>
+</div>
+</header>
+
+<div style="position: relative; z-index: 1; flex: 1; display: flex; flex-wrap: wrap; align-items: stretch; gap: 16px; padding: 16px">
+
+<nav aria-label="{{t.navLabel}}" style="flex: 1 1 240px; display: flex; flex-direction: column; gap: 10px; padding: 12px; background: linear-gradient(180deg, rgba(255,255,255,0.76), rgba(255,255,255,0.52)); border: 1px solid rgba(255,255,255,0.95); border-radius: 18px; box-shadow: 0 14px 34px rgba(3,58,104,0.16), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<div style="display: flex; flex-wrap: wrap; gap: 4px">
+<a href="Main.dc.html" aria-current="page" class="gel" style="flex: 1 1 140px; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 12px; border-radius: 12px; text-decoration: none; color: #0b2a45; font-weight: 700; background: linear-gradient(180deg, #f4fcff 0%, #d6f0fd 49%, #b9e4fa 50%, #d3f0fd 100%); border: 1px solid #7fc3ea; box-shadow: inset 0 1px 0 #ffffff, 0 2px 6px rgba(0,80,140,0.14)">
+<span aria-hidden="true" style="position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 50% 120%, #92f1ff 0%, #1aa6e6 52%, #0a62a6 100%); border: 1px solid #0a5592; box-shadow: 0 2px 4px rgba(0,60,110,0.3)"><span style="position: absolute; left: 3px; right: 3px; top: 1px; height: 48%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="M5 4.5h3.5v15H5zM10.5 4.5H14v15h-3.5zM16 6l3.3-.9 3 13.2-3.3.9z"/></svg></span>
+<span>{{t.library}}</span>
+</a>
+<a href="Highlights.dc.html" class="navi" style="flex: 1 1 140px; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 12px; border-radius: 12px; text-decoration: none; color: #0b2a45; font-weight: 600; border: 1px solid transparent">
+<span aria-hidden="true" style="position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 50% 120%, #fff3a8 0%, #f6b21f 52%, #c46f05 100%); border: 1px solid #a65d06; box-shadow: 0 2px 4px rgba(110,60,0,0.3)"><span style="position: absolute; left: 3px; right: 3px; top: 1px; height: 48%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="M14.5 4.5l5 5L11 18H6v-5z"/><path d="M4 21h9"/></svg></span>
+<span>{{t.highlights}}</span>
+</a>
+<a href="Insights.dc.html" class="navi" style="flex: 1 1 140px; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 12px; border-radius: 12px; text-decoration: none; color: #0b2a45; font-weight: 600; border: 1px solid transparent">
+<span aria-hidden="true" style="position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 50% 120%, #9ffff0 0%, #19c2b4 52%, #0a7f86 100%); border: 1px solid #0a6e74; box-shadow: 0 2px 4px rgba(0,80,80,0.3)"><span style="position: absolute; left: 3px; right: 3px; top: 1px; height: 48%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" style="position: relative"><path d="M5 20v-6M12 20V6M19 20v-9"/></svg></span>
+<span>{{t.insights}}</span>
+</a>
+<a href="Settings.dc.html" class="navi" style="flex: 1 1 140px; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 12px; border-radius: 12px; text-decoration: none; color: #0b2a45; font-weight: 600; border: 1px solid transparent">
+<span aria-hidden="true" style="position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 50% 120%, #ffffff 0%, #c3d3e1 52%, #7a90a4 100%); border: 1px solid #5b7084; box-shadow: 0 2px 4px rgba(20,40,60,0.3)"><span style="position: absolute; left: 3px; right: 3px; top: 1px; height: 48%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.95), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#163049" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="M19.5 10A8 8 0 0 0 5.6 7.2"/><path d="M5 3.5v4h4"/><path d="M4.5 14a8 8 0 0 0 13.9 2.8"/><path d="M19 20.5v-4h-4"/></svg></span>
+<span>{{t.settings}}</span>
+</a>
+</div>
+<div style="padding: 8px 10px 0; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #31506a">{{t.readingNow}}</div>
+<div style="display: flex; flex-wrap: wrap; gap: 4px">
+<a href="Reader.dc.html" class="navi" style="flex: 1 1 140px; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 4px 10px; border-radius: 12px; text-decoration: none; color: #0b2a45; border: 1px solid transparent">
+<span aria-hidden="true" style="flex: none; width: 28px; height: 40px; border-radius: 3px 5px 5px 3px; background: linear-gradient(165deg, #fff7e6, #e9b871); box-shadow: 0 2px 5px rgba(0,40,80,0.25)"></span>
+<span style="display: flex; flex-direction: column; min-width: 0; line-height: 1.3"><span lang="ja" style="font-weight: 600">吾輩は猫である</span><span style="font-size: 12px; color: #31506a">34%</span></span>
+</a>
+<a href="VNMode.dc.html" class="navi" style="flex: 1 1 140px; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 4px 10px; border-radius: 12px; text-decoration: none; color: #0b2a45; border: 1px solid transparent">
+<span aria-hidden="true" style="flex: none; width: 28px; height: 40px; border-radius: 3px 5px 5px 3px; background: linear-gradient(180deg, #2a0b08, #7a2116 55%, #c9492e); box-shadow: 0 2px 5px rgba(0,40,80,0.25)"></span>
+<span style="display: flex; flex-direction: column; min-width: 0; line-height: 1.3"><span lang="ja" style="font-weight: 600">羅生門</span><span style="font-size: 12px; color: #31506a">{{t.vnMode}}</span></span>
+</a>
+<a href="Manga.dc.html" class="navi" style="flex: 1 1 140px; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 4px 10px; border-radius: 12px; text-decoration: none; color: #0b2a45; border: 1px solid transparent">
+<span aria-hidden="true" style="flex: none; width: 28px; height: 40px; border-radius: 3px 5px 5px 3px; background: linear-gradient(180deg, #2aa8ec, #8fd8fa 60%, #e9f9ff); box-shadow: 0 2px 5px rgba(0,40,80,0.25)"></span>
+<span style="display: flex; flex-direction: column; min-width: 0; line-height: 1.3"><span lang="ja" style="font-weight: 600">空色ポスト 1</span><span style="font-size: 12px; color: #31506a">{{t.ocr}}</span></span>
+</a>
+</div>
+<div style="margin-top: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 14px; background: rgba(255,255,255,0.58); border: 1px solid rgba(255,255,255,0.95); box-shadow: inset 0 1px 0 #ffffff">
+<div style="font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #31506a">{{t.connections}}</div>
+<div style="display: flex; align-items: center; gap: 10px"><span aria-hidden="true" style="flex: none; width: 10px; height: 10px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #eaffcf 0%, #52c726 55%, #2a8c10 100%); box-shadow: 0 0 6px rgba(82,199,38,0.85)"></span><span style="display: flex; flex-direction: column; line-height: 1.3"><span style="font-weight: 700; font-size: 13px">Hachidori</span><span style="font-size: 12px; color: #31506a">{{t.hachidoriState}}</span></span></div>
+<div style="display: flex; align-items: center; gap: 10px"><span aria-hidden="true" style="flex: none; width: 10px; height: 10px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #eaffcf 0%, #52c726 55%, #2a8c10 100%); box-shadow: 0 0 6px rgba(82,199,38,0.85)"></span><span style="display: flex; flex-direction: column; line-height: 1.3"><span style="font-weight: 700; font-size: 13px">AnkiConnect</span><span style="font-size: 12px; color: #31506a">{{t.ankiState}}</span></span></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; background: rgba(255,255,255,0.58); border: 1px solid rgba(255,255,255,0.95); box-shadow: inset 0 1px 0 #ffffff">
+<div style="display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #31506a"><svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#31506a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 10A8 8 0 0 0 5.6 7.2"/><path d="M5 3.5v4h4"/><path d="M4.5 14a8 8 0 0 0 13.9 2.8"/><path d="M19 20.5v-4h-4"/></svg>{{t.syncTitle}}</div>
+<div style="display: flex; align-items: center; gap: 10px"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#0b2a45" stroke-width="2.2" stroke-linecap="round" style="flex: none"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 17h4"/></svg><span style="display: flex; flex-direction: column; line-height: 1.3"><span style="font-weight: 700; font-size: 13px">Xteink X4</span><span style="font-size: 12px; color: #31506a">{{t.x4State}}</span></span></div>
+<div style="display: flex; align-items: center; gap: 10px"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#0b2a45" stroke-width="2.2" stroke-linecap="round" style="flex: none"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 17h4"/></svg><span style="display: flex; flex-direction: column; line-height: 1.3"><span style="font-weight: 700; font-size: 13px">M5PaperMono</span><span style="font-size: 12px; color: #31506a">{{t.m5State}}</span></span></div>
+<button type="button" onClick="{{syncNow}}" class="gel" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; border-radius: 999px; cursor: pointer; font-weight: 700; font-size: 13px; color: #062b47; background: linear-gradient(180deg, #f2fbff 0%, #bfe9fd 48%, #79cdf5 52%, #a6e2fb 100%); border: 1px solid #2f8fc6; box-shadow: inset 0 1px 0 #ffffff">{{syncLabel}}</button>
+</div>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+
+<section aria-labelledby="hero-title" style="flex: 2 1 470px; min-width: 0; display: flex; flex-wrap: wrap; gap: 24px; padding: 22px 24px 20px; background: linear-gradient(180deg, rgba(255,255,255,0.82), rgba(255,255,255,0.56)); border: 1px solid rgba(255,255,255,0.95); border-radius: 18px; box-shadow: 0 14px 34px rgba(3,58,104,0.18), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<a href="Reader.dc.html" aria-label="{{t.resume}} — 吾輩は猫である" class="lift" style="flex: none; display: block; width: 148px; margin-bottom: 50px; text-decoration: none">
+<span class="reflect" style="position: relative; display: block; width: 148px; height: 207px; border-radius: 4px 10px 10px 4px; overflow: hidden; background: linear-gradient(165deg, #fff7e6 0%, #f4d49c 60%, #e9b871 100%); box-shadow: 0 14px 26px rgba(3,45,85,0.3), 0 1px 2px rgba(3,45,85,0.3)">
+<svg aria-hidden="true" viewBox="0 0 100 120" style="position: absolute; left: 6%; bottom: 0; width: 56%; height: auto"><path d="M26 120 C 14 104 16 82 30 70 C 24 62 22 50 26 42 L 22 24 L 36 34 C 42 32 50 32 56 34 L 68 24 L 66 42 C 70 50 68 62 62 70 C 78 80 84 100 76 120 Z" fill="#22170e"/><path d="M76 116 C 92 112 97 96 88 84" fill="none" stroke="#22170e" stroke-width="7" stroke-linecap="round"/><ellipse cx="38" cy="52" rx="3" ry="4" fill="#f7d56a"/><ellipse cx="54" cy="52" rx="3" ry="4" fill="#f7d56a"/></svg>
+<span lang="ja" style="position: absolute; top: 10%; right: 10%; writing-mode: vertical-rl; font-family: 'Noto Serif JP', 'Yu Mincho', serif; font-weight: 700; font-size: 18px; letter-spacing: 0.1em; color: #2a1a0b">吾輩は猫である</span>
+<span lang="ja" style="position: absolute; top: 10%; right: calc(10% + 27px); writing-mode: vertical-rl; font-family: 'Noto Serif JP', 'Yu Mincho', serif; font-size: 11px; letter-spacing: 0.24em; color: #5a3d1c">夏目漱石</span>
+<span aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,0.2) 0%, rgba(0,0,0,0) 7%), linear-gradient(118deg, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0.14) 36%, rgba(255,255,255,0) 37%)"></span>
+</span>
+</a>
+<div style="flex: 1 1 250px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+<div style="font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #31506a">{{t.continueReading}}</div>
+<h1 id="hero-title" lang="ja" style="margin: 0; font-family: 'Noto Serif JP', 'Yu Mincho', serif; font-size: 34px; line-height: 1.2; font-weight: 700; color: #0b2a45; text-shadow: 0 1px 0 rgba(255,255,255,0.9)">吾輩は猫である</h1>
+<div style="font-size: 14px; color: #31506a">{{t.nekoSub}}</div>
+<div style="font-size: 13.5px">{{t.nekoWhere}}</div>
+<div role="progressbar" aria-valuenow="34" aria-valuemin="0" aria-valuemax="100" aria-label="{{t.progressLabel}}" style="position: relative; height: 16px; border-radius: 999px; overflow: hidden; background: linear-gradient(180deg, #dfe8ef, #f7fbfd); border: 1px solid #9db7ca; box-shadow: inset 0 1px 2px rgba(0,30,60,0.18)">
+<div style="position: absolute; left: 0; top: 0; bottom: 0; width: 34%; border-radius: 999px; overflow: hidden; background: linear-gradient(180deg, #c9f7a6 0%, #6fd544 46%, #36b21f 54%, #63d43f 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,0.7)"><span class="shimmer" style="position: absolute; top: 0; bottom: 0; left: 0; width: 40%; background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,0.7), rgba(255,255,255,0))"></span></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12.5px">
+<span style="font-weight: 700; color: #31506a">{{t.furthest}}</span>
+<span style="display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; background: linear-gradient(180deg, #f7fff0, #ddf6c8); border: 1px solid #8fcf6a; font-weight: 700; color: #183f0a"><svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#183f0a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>{{t.thisPc}} · 34%</span>
+<span style="display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; background: rgba(255,255,255,0.75); border: 1px solid #b4d8ee; font-weight: 600"><svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#0b2a45" stroke-width="2.2" stroke-linecap="round"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 17h4"/></svg>Xteink X4 · 31%</span>
+<span style="display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; background: rgba(255,255,255,0.75); border: 1px solid #b4d8ee; font-weight: 600"><svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#0b2a45" stroke-width="2.2" stroke-linecap="round"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 17h4"/></svg>M5PaperMono · 12%</span>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px">
+<a href="Reader.dc.html" class="gel" style="display: inline-flex; align-items: center; gap: 10px; height: 46px; padding: 0 24px; border-radius: 999px; text-decoration: none; color: #062b47; font-weight: 700; font-size: 15px; background: linear-gradient(180deg, #f2fbff 0%, #bfe9fd 48%, #79cdf5 52%, #a6e2fb 100%); border: 1px solid #2f8fc6; box-shadow: inset 0 1px 0 #ffffff, 0 3px 8px rgba(0,90,150,0.25)"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="#062b47"><path d="M8 5.5v13l10.5-6.5z"/></svg>{{t.resume}}</a>
+<a href="Insights.dc.html" class="gel" style="display: inline-flex; align-items: center; gap: 8px; height: 46px; padding: 0 20px; border-radius: 999px; text-decoration: none; color: #0b2a45; font-weight: 600; background: linear-gradient(180deg, #ffffff 0%, #eef5fa 48%, #dbe7f0 52%, #eaf3f9 100%); border: 1px solid #9fb9cc; box-shadow: inset 0 1px 0 #ffffff, 0 2px 6px rgba(0,50,90,0.14)">{{t.bookInsights}}</a>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="also-title" style="flex: 1 1 270px; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 20px 16px 14px; background: linear-gradient(180deg, rgba(255,255,255,0.8), rgba(255,255,255,0.56)); border: 1px solid rgba(255,255,255,0.95); border-radius: 18px; box-shadow: 0 14px 34px rgba(3,58,104,0.16), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<h2 id="also-title" style="margin: 0 8px 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #31506a">{{t.alsoReading}}</h2>
+<a href="VNMode.dc.html" class="navi" style="display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px; border-radius: 12px; text-decoration: none; color: #0b2a45; border: 1px solid transparent">
+<span aria-hidden="true" style="flex: none; width: 40px; height: 56px; border-radius: 3px 6px 6px 3px; background: linear-gradient(180deg, #2a0b08, #7a2116 55%, #c9492e); box-shadow: 0 3px 8px rgba(0,30,60,0.3)"></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span lang="ja" style="font-weight: 700; font-size: 15px">羅生門</span><span style="font-size: 12px; color: #31506a">{{t.rashoMeta}}</span></span>
+<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#2f6b94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+</a>
+<a href="Manga.dc.html" class="navi" style="display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px; border-radius: 12px; text-decoration: none; color: #0b2a45; border: 1px solid transparent">
+<span aria-hidden="true" style="flex: none; width: 40px; height: 56px; border-radius: 3px 6px 6px 3px; background: linear-gradient(180deg, #2aa8ec, #8fd8fa 60%, #e9f9ff); box-shadow: 0 3px 8px rgba(0,30,60,0.3)"></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span lang="ja" style="font-weight: 700; font-size: 15px">空色ポスト 1</span><span style="font-size: 12px; color: #31506a">{{t.postMeta}}</span></span>
+<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#2f6b94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+</a>
+<a href="Manga.dc.html" class="navi" style="display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px; border-radius: 12px; text-decoration: none; color: #0b2a45; border: 1px solid transparent">
+<span aria-hidden="true" style="flex: none; width: 40px; height: 56px; border-radius: 3px 6px 6px 3px; background: radial-gradient(ellipse at 50% 40%, #f6eed6 0%, #e8dab5 70%, #d9c79a 100%); box-shadow: 0 3px 8px rgba(0,30,60,0.3)"></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span lang="ja" style="font-weight: 700; font-size: 15px">坊っちゃん</span><span style="font-size: 12px; color: #31506a">{{t.bocchanMeta}}</span></span>
+<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#2f6b94" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+</a>
+</section>
+
+<section aria-labelledby="today-title" style="flex: 1 1 210px; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 20px 18px 16px; background: linear-gradient(180deg, rgba(255,255,255,0.8), rgba(255,255,255,0.56)); border: 1px solid rgba(255,255,255,0.95); border-radius: 18px; box-shadow: 0 14px 34px rgba(3,58,104,0.16), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<h2 id="today-title" style="align-self: stretch; margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #31506a">{{t.today}}</h2>
+<div style="position: relative; width: 132px; height: 132px">
+<svg viewBox="0 0 120 120" width="132" height="132" role="img" aria-label="{{t.ringLabel}}"><defs><linearGradient id="ringG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1aa6e6"/><stop offset="1" stop-color="#5fc22a"/></linearGradient></defs><circle cx="60" cy="60" r="48" fill="none" stroke="#d3e7f3" stroke-width="12"/><circle cx="60" cy="60" r="48" fill="none" stroke="url(#ringG)" stroke-width="12" stroke-linecap="round" stroke-dasharray="181 302" transform="rotate(-90 60 60)"/><circle cx="60" cy="60" r="38" fill="#ffffff" fill-opacity="0.75"/></svg>
+<div style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1"><span style="font-family: 'M PLUS Rounded 1c', 'Segoe UI', sans-serif; font-weight: 800; font-size: 34px">36</span><span style="font-size: 11.5px; color: #31506a">{{t.ofGoal}}</span></div>
+</div>
+<div style="align-self: stretch; display: flex; flex-direction: column; gap: 8px; font-size: 13px">
+<div style="display: flex; align-items: center; gap: 8px"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#c46f05" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.6 1.2 2.5 2 2.5-.6-2.6.2-5.6 1-8z"/></svg><span style="font-weight: 700">{{t.streak}}</span></div>
+<div style="display: flex; align-items: center; gap: 8px"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#0a6eb0" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>{{t.week}}</span></div>
+</div>
+<a href="Insights.dc.html" style="align-self: stretch; display: flex; align-items: center; justify-content: center; min-height: 44px; border-radius: 12px; font-weight: 700; font-size: 13px; text-decoration: none; background: rgba(255,255,255,0.6); border: 1px solid #b9dcef">{{t.openInsights}}</a>
+</section>
+
+</div>
+
+<section aria-labelledby="shelf-title" style="padding: 20px 22px 26px; background: linear-gradient(180deg, rgba(255,255,255,0.8), rgba(255,255,255,0.6)); border: 1px solid rgba(255,255,255,0.95); border-radius: 18px; box-shadow: 0 14px 34px rgba(3,58,104,0.16), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 20px">
+<div style="display: flex; align-items: baseline; gap: 10px"><h2 id="shelf-title" style="margin: 0; font-size: 22px; font-weight: 700; text-shadow: 0 1px 0 rgba(255,255,255,0.9)">{{t.shelves}}</h2><span style="font-size: 13px; color: #31506a">{{countLabel}}</span></div>
+<div role="group" aria-label="{{t.shelves}}" style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{tabs}}" as="tab" hint-placeholder-count="6">
+<button type="button" aria-pressed="{{tab.pressed}}" onClick="{{tab.pick}}" class="gel" style="height: 44px; padding: 0 16px; border-radius: 999px; font-size: 13.5px; font-weight: 600; cursor: pointer; color: #0b2a45; background: {{tab.bg}}; border: 1px solid {{tab.border}}; box-shadow: {{tab.shadow}}">{{tab.label}}</button>
+</sc-for>
+</div>
+<button type="button" class="gel" style="margin-left: auto; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 20px; border-radius: 999px; cursor: pointer; color: #173d02; font-weight: 700; font-size: 13.5px; background: linear-gradient(180deg, #f6ffe6 0%, #d3f5a4 48%, #a3e05a 52%, #c5f084 100%); border: 1px solid #5ea52a; box-shadow: inset 0 1px 0 #ffffff, 0 3px 8px rgba(60,120,20,0.22)"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#173d02" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>{{t.importBooks}}</button>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(min(128px, 100%), 1fr)); gap: 24px 18px">
+
+<sc-if value="{{show.neko}}" hint-placeholder-val="{{ true }}">
+<a href="Reader.dc.html" class="lift" style="display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: #0b2a45">
+<span style="position: relative; display: block; aspect-ratio: 5 / 7; border-radius: 4px 9px 9px 4px; overflow: hidden; background: linear-gradient(165deg, #fff7e6 0%, #f4d49c 60%, #e9b871 100%); box-shadow: 0 10px 18px rgba(3,45,85,0.28), 0 1px 2px rgba(3,45,85,0.3)">
+<svg aria-hidden="true" viewBox="0 0 100 120" style="position: absolute; left: 6%; bottom: 0; width: 56%; height: auto"><path d="M26 120 C 14 104 16 82 30 70 C 24 62 22 50 26 42 L 22 24 L 36 34 C 42 32 50 32 56 34 L 68 24 L 66 42 C 70 50 68 62 62 70 C 78 80 84 100 76 120 Z" fill="#22170e"/><path d="M76 116 C 92 112 97 96 88 84" fill="none" stroke="#22170e" stroke-width="7" stroke-linecap="round"/><ellipse cx="38" cy="52" rx="3" ry="4" fill="#f7d56a"/><ellipse cx="54" cy="52" rx="3" ry="4" fill="#f7d56a"/></svg>
+<span lang="ja" style="position: absolute; top: 9%; right: 9%; writing-mode: vertical-rl; font-family: 'Noto Serif JP', 'Yu Mincho', serif; font-weight: 700; font-size: 16px; letter-spacing: 0.08em; color: #2a1a0b">吾輩は猫である</span>
+<span aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,0.2) 0%, rgba(0,0,0,0) 7%), linear-gradient(118deg, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0.14) 36%, rgba(255,255,255,0) 37%)"></span>
+</span>
+<span style="display: flex; flex-direction: column; gap: 2px">
+<span lang="ja" style="font-weight: 700; font-size: 14px">吾輩は猫である</span>
+<span style="font-size: 12px; color: #31506a">{{t.authSoseki}}</span>
+<span style="display: flex; align-items: center; gap: 8px; margin-top: 4px"><span style="flex: 1; height: 6px; border-radius: 999px; background: #d3e4ee; overflow: hidden"><span style="display: block; width: 34%; height: 100%; border-radius: 999px; background: linear-gradient(180deg, #b6f08c, #3fb51f)"></span></span><span style="font-size: 12px; font-weight: 700; color: #1d4a2a">34%</span></span>
+</span>
+</a>
+</sc-if>
+
+<sc-if value="{{show.rasho}}" hint-placeholder-val="{{ true }}">
+<a href="VNMode.dc.html" class="lift" style="display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: #0b2a45">
+<span style="position: relative; display: block; aspect-ratio: 5 / 7; border-radius: 4px 9px 9px 4px; overflow: hidden; background: linear-gradient(180deg, #2a0b08 0%, #7a2116 55%, #c9492e 100%); box-shadow: 0 10px 18px rgba(3,45,85,0.28), 0 1px 2px rgba(3,45,85,0.3)">
+<svg aria-hidden="true" viewBox="0 0 100 140" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><g stroke="#ffd8cc" stroke-opacity="0.35" stroke-width="0.7" stroke-linecap="round" fill="none"><path d="M10 6l-3 12M24 20l-3 12M40 4l-3 12M56 26l-3 12M72 8l-3 12M88 22l-3 12M16 44l-3 12M34 56l-3 12M64 48l-3 12M82 60l-3 12M8 76l-3 12M48 70l-3 12M92 84l-3 12"/></g><g fill="#1b0705"><path d="M8 80 Q 22 87 32 86 L 68 86 Q 78 87 92 80 L 88 88 L 12 88 Z"/><rect x="30" y="77" width="40" height="3"/><rect x="22" y="88" width="56" height="9"/><path d="M4 96 Q 18 103 30 102 L 70 102 Q 82 103 96 96 L 92 104 L 8 104 Z"/><rect x="20" y="104" width="4" height="36"/><rect x="36" y="104" width="4" height="36"/><rect x="60" y="104" width="4" height="36"/><rect x="76" y="104" width="4" height="36"/></g></svg>
+<span lang="ja" style="position: absolute; top: 9%; right: 12%; writing-mode: vertical-rl; font-family: 'Noto Serif JP', 'Yu Mincho', serif; font-weight: 700; font-size: 18px; letter-spacing: 0.2em; color: #fff3ec">羅生門</span>
+<span style="position: absolute; left: 6px; top: 6px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; color: #173d02; background: linear-gradient(180deg, #f6ffe6, #b9ea74); border: 1px solid #5ea52a">VN</span>
+<span aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,0.2) 0%, rgba(0,0,0,0) 7%), linear-gradient(118deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.1) 36%, rgba(255,255,255,0) 37%)"></span>
+</span>
+<span style="display: flex; flex-direction: column; gap: 2px">
+<span lang="ja" style="font-weight: 700; font-size: 14px">羅生門</span>
+<span style="font-size: 12px; color: #31506a">{{t.authAkutagawa}}</span>
+<span style="display: flex; align-items: center; gap: 8px; margin-top: 4px"><span style="flex: 1; height: 6px; border-radius: 999px; background: #d3e4ee; overflow: hidden"><span style="display: block; width: 2%; height: 100%; border-radius: 999px; background: linear-gradient(180deg, #b6f08c, #3fb51f)"></span></span><span style="font-size: 12px; font-weight: 700; color: #1d4a2a">1%</span></span>
+</span>
+</a>
+</sc-if>
+
+<sc-if value="{{show.ginga}}" hint-placeholder-val="{{ true }}">
+<a href="Reader.dc.html" class="lift" style="display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: #0b2a45">
+<span style="position: relative; display: block; aspect-ratio: 5 / 7; border-radius: 4px 9px 9px 4px; overflow: hidden; background: linear-gradient(180deg, #050d2a 0%, #13306f 65%, #2b5ca8 100%); box-shadow: 0 10px 18px rgba(3,45,85,0.28), 0 1px 2px rgba(3,45,85,0.3)">
+<svg aria-hidden="true" viewBox="0 0 100 140" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><ellipse cx="50" cy="62" rx="80" ry="13" transform="rotate(-38 50 62)" fill="#cfe0ff" opacity="0.18"/><ellipse cx="50" cy="62" rx="60" ry="4.5" transform="rotate(-38 50 62)" fill="#eef4ff" opacity="0.25"/><g fill="#ffffff"><circle cx="12" cy="14" r="0.9"/><circle cx="30" cy="32" r="0.6"/><circle cx="20" cy="58" r="1.1"/><circle cx="8" cy="84" r="0.7"/><circle cx="44" cy="20" r="0.7"/><circle cx="58" cy="40" r="1"/><circle cx="36" cy="74" r="0.6"/><circle cx="16" cy="100" r="0.8"/><circle cx="52" cy="90" r="0.7"/><circle cx="66" cy="70" r="0.6"/><circle cx="48" cy="8" r="0.5"/><circle cx="26" cy="46" r="0.5"/><circle cx="6" cy="40" r="0.6"/></g><path d="M-2 122 Q 50 100 102 112" fill="none" stroke="#ffe9a8" stroke-opacity="0.55" stroke-width="0.8"/><g transform="rotate(-11 32 110)"><rect x="17" y="105" width="8" height="4.4" rx="1" fill="#0a1430" stroke="#ffe9a8" stroke-width="0.4"/><rect x="26.5" y="105" width="8" height="4.4" rx="1" fill="#0a1430" stroke="#ffe9a8" stroke-width="0.4"/><rect x="36" y="105" width="8" height="4.4" rx="1" fill="#0a1430" stroke="#ffe9a8" stroke-width="0.4"/><g fill="#ffe28a"><rect x="18.5" y="106.2" width="1.6" height="1.4"/><rect x="21.5" y="106.2" width="1.6" height="1.4"/><rect x="28" y="106.2" width="1.6" height="1.4"/><rect x="31" y="106.2" width="1.6" height="1.4"/><rect x="37.5" y="106.2" width="1.6" height="1.4"/><rect x="40.5" y="106.2" width="1.6" height="1.4"/></g></g></svg>
+<span lang="ja" style="position: absolute; top: 8%; right: 10%; writing-mode: vertical-rl; font-family: 'Noto Serif JP', 'Yu Mincho', serif; font-weight: 700; font-size: 16px; letter-spacing: 0.1em; color: #ffeeb5">銀河鉄道の夜</span>
+<span style="position: absolute; left: 6px; top: 6px; display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #0b2a45; background: rgba(255,255,255,0.9); box-shadow: 0 1px 3px rgba(0,30,60,0.3)"><svg aria-hidden="true" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="#0b2a45" stroke-width="2.4" stroke-linecap="round"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 17h4"/></svg>X4 · 12%</span>
+<span aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,0.25) 0%, rgba(0,0,0,0) 7%), linear-gradient(118deg, rgba(255,255,255,0.32) 0%, rgba(255,255,255,0.08) 36%, rgba(255,255,255,0) 37%)"></span>
+</span>
+<span style="display: flex; flex-direction: column; gap: 2px">
+<span lang="ja" style="font-weight: 700; font-size: 14px">銀河鉄道の夜</span>
+<span style="font-size: 12px; color: #31506a">{{t.authKenji}}</span>
+<span style="display: flex; align-items: center; gap: 8px; margin-top: 4px"><span style="flex: 1; height: 6px; border-radius: 999px; background: #d3e4ee; overflow: hidden"><span style="display: block; width: 12%; height: 100%; border-radius: 999px; background: linear-gradient(180deg, #b6f08c, #3fb51f)"></span></span><span style="font-size: 12px; font-weight: 700; color: #1d4a2a">12%</span></span>
+</span>
+</a>
+</sc-if>
+
+<sc-if value="{{show.melos}}" hint-placeholder-val="{{ true }}">
+<a href="Reader.dc.html" class="lift" style="display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: #0b2a45">
+<span style="position: relative; display: block; aspect-ratio: 5 / 7; border-radius: 4px 9px 9px 4px; overflow: hidden; background: linear-gradient(180deg, #f2ffd9 0%, #bfe98a 55%, #6dbb34 100%); box-shadow: 0 10px 18px rgba(3,45,85,0.28), 0 1px 2px rgba(3,45,85,0.3)">
+<svg aria-hidden="true" viewBox="0 0 100 140" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><circle cx="34" cy="58" r="20" fill="#ffffff" opacity="0.85"/><circle cx="34" cy="58" r="27" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="1.2"/><path d="M28 140 L 47 86 L 53 86 L 72 140 Z" fill="#ffffff" opacity="0.55"/><path d="M50 92v6M50 104v8M50 120v10" stroke="#6dbb34" stroke-width="1.6"/></svg>
+<span lang="ja" style="position: absolute; top: 9%; right: 10%; writing-mode: vertical-rl; font-family: 'Noto Serif JP', 'Yu Mincho', serif; font-weight: 700; font-size: 16px; letter-spacing: 0.14em; color: #143f06">走れメロス</span>
+<span style="position: absolute; left: 6px; top: 6px; display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #0b2a45; background: rgba(255,255,255,0.9); box-shadow: 0 1px 3px rgba(0,30,60,0.3)"><svg aria-hidden="true" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="#0b2a45" stroke-width="2.4" stroke-linecap="round"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 17h4"/></svg>M5 · 58%</span>
+<span aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,0.16) 0%, rgba(0,0,0,0) 7%), linear-gradient(118deg, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0.14) 36%, rgba(255,255,255,0) 37%)"></span>
+</span>
+<span style="display: flex; flex-direction: column; gap: 2px">
+<span lang="ja" style="font-weight: 700; font-size: 14px">走れメロス</span>
+<span style="font-size: 12px; color: #31506a">{{t.authDazai}}</span>
+<span style="display: flex; align-items: center; gap: 8px; margin-top: 4px"><span style="flex: 1; height: 6px; border-radius: 999px; background: #d3e4ee; overflow: hidden"><span style="display: block; width: 58%; height: 100%; border-radius: 999px; background: linear-gradient(180deg, #b6f08c, #3fb51f)"></span></span><span style="font-size: 12px; font-weight: 700; color: #1d4a2a">58%</span></span>
+</span>
+</a>
+</sc-if>
+
+<sc-if value="{{show.kokoro}}" hint-placeholder-val="{{ true }}">
+<a href="Insights.dc.html" class="lift" style="display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: #0b2a45">
+<span style="position: relative; display: block; aspect-ratio: 5 / 7; border-radius: 4px 9px 9px 4px; overflow: hidden; background: linear-gradient(180deg, #fff4f7 0%, #fbd3df 60%, #f2a9bf 100%); box-shadow: 0 10px 18px rgba(3,45,85,0.28), 0 1px 2px rgba(3,45,85,0.3)">
+<svg aria-hidden="true" viewBox="0 0 100 140" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M44 62 A 26 26 0 1 1 29 72" fill="none" stroke="#a3214c" stroke-opacity="0.55" stroke-width="5" stroke-linecap="round"/></svg>
+<span lang="ja" style="position: absolute; top: 9%; right: 10%; writing-mode: vertical-rl; font-family: 'Noto Serif JP', 'Yu Mincho', serif; font-weight: 700; font-size: 18px; letter-spacing: 0.24em; color: #4a0f2a">こころ</span>
+<span aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,0.14) 0%, rgba(0,0,0,0) 7%), linear-gradient(118deg, rgba(255,255,255,0.6) 0%, rgba(255,255,255,0.14) 36%, rgba(255,255,255,0) 37%)"></span>
+</span>
+<span style="display: flex; flex-direction: column; gap: 2px">
+<span lang="ja" style="font-weight: 700; font-size: 14px">こころ</span>
+<span style="font-size: 12px; color: #31506a">{{t.authSoseki}}</span>
+<span style="display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; font-weight: 700; color: #1d4a2a"><svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#2a8c10" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>{{t.finished}}</span>
+</span>
+</a>
+</sc-if>
+
+<sc-if value="{{show.bocchan}}" hint-placeholder-val="{{ true }}">
+<a href="Manga.dc.html" class="lift" style="display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: #0b2a45">
+<span style="position: relative; display: block; aspect-ratio: 5 / 7; border-radius: 4px 9px 9px 4px; overflow: hidden; background: radial-gradient(ellipse at 50% 40%, #f6eed6 0%, #e8dab5 70%, #d9c79a 100%); box-shadow: 0 10px 18px rgba(3,45,85,0.28), 0 1px 2px rgba(3,45,85,0.3)">
+<span aria-hidden="true" style="position: absolute; top: 12%; bottom: 12%; left: 22%; right: 22%; border: 2px solid #6b4a2b; box-shadow: 0 0 0 3px #efe4c6, 0 0 0 4px #6b4a2b"></span>
+<span lang="ja" style="position: absolute; top: 18%; left: 50%; transform: translateX(-50%); writing-mode: vertical-rl; font-family: 'Noto Serif JP', 'Yu Mincho', serif; font-weight: 700; font-size: 17px; letter-spacing: 0.16em; color: #3a2412">坊っちゃん</span>
+<span style="position: absolute; left: 6px; top: 6px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; color: #0b2a45; background: linear-gradient(180deg, #ffffff, #cdeefd); border: 1px solid #4ea7d8">PDF · OCR</span>
+<span aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,0.16) 0%, rgba(0,0,0,0) 7%), linear-gradient(118deg, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0.1) 36%, rgba(255,255,255,0) 37%)"></span>
+</span>
+<span style="display: flex; flex-direction: column; gap: 2px">
+<span lang="ja" style="font-weight: 700; font-size: 14px">坊っちゃん</span>
+<span style="font-size: 12px; color: #31506a">{{t.authSoseki}}</span>
+<span style="display: flex; align-items: center; gap: 8px; margin-top: 4px"><span style="flex: 1; height: 6px; border-radius: 999px; background: #d3e4ee; overflow: hidden"><span style="display: block; width: 2%; height: 100%; border-radius: 999px; background: linear-gradient(180deg, #b6f08c, #3fb51f)"></span></span><span style="font-size: 12px; font-weight: 700; color: #1d4a2a">0%</span></span>
+</span>
+</a>
+</sc-if>
+
+<sc-if value="{{show.post}}" hint-placeholder-val="{{ true }}">
+<a href="Manga.dc.html" class="lift" style="display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: #0b2a45">
+<span style="position: relative; display: block; aspect-ratio: 5 / 7; border-radius: 4px 9px 9px 4px; overflow: hidden; background: linear-gradient(180deg, #2aa8ec 0%, #8fd8fa 60%, #e9f9ff 100%); box-shadow: 0 10px 18px rgba(3,45,85,0.28), 0 1px 2px rgba(3,45,85,0.3)">
+<svg aria-hidden="true" viewBox="0 0 100 140" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><g fill="#ffffff" opacity="0.92"><ellipse cx="34" cy="86" rx="22" ry="7"/><ellipse cx="40" cy="80" rx="12" ry="8"/><ellipse cx="26" cy="82" rx="9" ry="6"/></g><path d="M0 126 Q 50 114 100 124 L 100 140 L 0 140 Z" fill="#6cc23a"/><rect x="72" y="104" width="3" height="18" fill="#3d2a1a"/><rect x="66" y="88" width="15" height="20" rx="2.5" fill="#e5322d"/><path d="M65 90 Q 73.5 80 82 90 Z" fill="#c62520"/><rect x="69" y="94" width="9" height="1.6" fill="#5a0d0b"/><path d="M18 56 L 46 46 L 30 63 Z" fill="#ffffff"/><path d="M30 63 L 33 54 L 46 46" fill="none" stroke="#8fc9e6" stroke-width="0.8"/><path d="M8 62h8M4 67h10" stroke="#ffffff" stroke-opacity="0.8" stroke-width="0.8" stroke-linecap="round"/></svg>
+<span lang="ja" style="position: absolute; top: 9%; left: 0; right: 0; text-align: center; font-family: 'M PLUS Rounded 1c', 'Yu Gothic UI', sans-serif; font-weight: 800; font-size: 17px; color: #ffffff; text-shadow: 0 0 2px #0b4f86, 0 1px 0 #0b4f86, 0 2px 5px rgba(0,50,100,0.45)">空色ポスト</span>
+<span style="position: absolute; top: 25%; right: 10%; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; font-family: 'M PLUS Rounded 1c', sans-serif; font-weight: 800; font-size: 13px; color: #0b2a45; background: #ffffff; box-shadow: 0 1px 3px rgba(0,40,80,0.35)">1</span>
+<span style="position: absolute; left: 6px; top: 6px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; color: #0b2a45; background: linear-gradient(180deg, #ffffff, #cdeefd); border: 1px solid #4ea7d8">OCR</span>
+<span aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,0.16) 0%, rgba(0,0,0,0) 7%), linear-gradient(118deg, rgba(255,255,255,0.45) 0%, rgba(255,255,255,0.1) 36%, rgba(255,255,255,0) 37%)"></span>
+</span>
+<span style="display: flex; flex-direction: column; gap: 2px">
+<span lang="ja" style="font-weight: 700; font-size: 14px">空色ポスト 1</span>
+<span style="font-size: 12px; color: #31506a">{{t.authSample}}</span>
+<span style="display: flex; align-items: center; gap: 8px; margin-top: 4px"><span style="flex: 1; height: 6px; border-radius: 999px; background: #d3e4ee; overflow: hidden"><span style="display: block; width: 2%; height: 100%; border-radius: 999px; background: linear-gradient(180deg, #b6f08c, #3fb51f)"></span></span><span style="font-size: 12px; font-weight: 700; color: #1d4a2a">2%</span></span>
+</span>
+</a>
+</sc-if>
+
+<sc-if value="{{show.alice}}" hint-placeholder-val="{{ true }}">
+<a href="Reader.dc.html" class="lift" style="display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: #0b2a45">
+<span style="position: relative; display: block; aspect-ratio: 5 / 7; border-radius: 4px 9px 9px 4px; overflow: hidden; background: linear-gradient(165deg, #e8fbff 0%, #9fe0f5 55%, #46b6df 100%); box-shadow: 0 10px 18px rgba(3,45,85,0.28), 0 1px 2px rgba(3,45,85,0.3)">
+<svg aria-hidden="true" viewBox="0 0 100 140" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M50 62 C 40 50 62 44 56 34" fill="none" stroke="#08304f" stroke-opacity="0.6" stroke-width="1.2"/><circle cx="50" cy="88" r="22" fill="#ffffff" fill-opacity="0.6" stroke="#08304f" stroke-width="2"/><circle cx="50" cy="88" r="17" fill="none" stroke="#08304f" stroke-opacity="0.4" stroke-width="0.8"/><path d="M50 74v3M50 99v3M36 88h3M61 88h3" stroke="#08304f" stroke-width="1.4"/><path d="M50 88V78M50 88l7 4" stroke="#08304f" stroke-width="1.6" stroke-linecap="round"/><rect x="47" y="62" width="6" height="5" rx="1" fill="#08304f"/></svg>
+<span style="position: absolute; top: 9%; left: 8%; right: 8%; text-align: center; font-family: Georgia, 'Noto Serif JP', serif; font-style: italic; font-weight: 700; font-size: 13px; line-height: 1.2; color: #08304f">Alice’s Adventures in Wonderland</span>
+<span style="position: absolute; left: 6px; bottom: 6px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; color: #0b2a45; background: rgba(255,255,255,0.9)">EN</span>
+<span aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,0.16) 0%, rgba(0,0,0,0) 7%), linear-gradient(118deg, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0.14) 36%, rgba(255,255,255,0) 37%)"></span>
+</span>
+<span style="display: flex; flex-direction: column; gap: 2px">
+<span style="font-weight: 700; font-size: 14px; line-height: 1.3">Alice’s Adventures in Wonderland</span>
+<span style="font-size: 12px; color: #31506a">{{t.authCarroll}}</span>
+<span style="display: flex; align-items: center; gap: 8px; margin-top: 4px"><span style="flex: 1; height: 6px; border-radius: 999px; background: #d3e4ee; overflow: hidden"><span style="display: block; width: 21%; height: 100%; border-radius: 999px; background: linear-gradient(180deg, #b6f08c, #3fb51f)"></span></span><span style="font-size: 12px; font-weight: 700; color: #1d4a2a">21%</span></span>
+</span>
+</a>
+</sc-if>
+
+<sc-if value="{{show.pride}}" hint-placeholder-val="{{ true }}">
+<a href="Insights.dc.html" class="lift" style="display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: #0b2a45">
+<span style="position: relative; display: block; aspect-ratio: 5 / 7; border-radius: 4px 9px 9px 4px; overflow: hidden; background: linear-gradient(165deg, #f7f3ff 0%, #d9cdfb 55%, #a993e8 100%); box-shadow: 0 10px 18px rgba(3,45,85,0.28), 0 1px 2px rgba(3,45,85,0.3)">
+<span aria-hidden="true" style="position: absolute; inset: 9%; border: 1.5px solid rgba(42,26,94,0.55); border-radius: 4px; box-shadow: inset 0 0 0 4px rgba(255,255,255,0.35), inset 0 0 0 5px rgba(42,26,94,0.3)"></span>
+<span style="position: absolute; top: 30%; left: 14%; right: 14%; text-align: center; font-family: Georgia, 'Noto Serif JP', serif; font-weight: 700; font-size: 15px; line-height: 1.25; color: #2a1a5e">Pride and Prejudice</span>
+<span style="position: absolute; bottom: 18%; left: 14%; right: 14%; text-align: center; font-family: Georgia, serif; font-size: 10px; letter-spacing: 0.12em; color: #3b2a72">JANE AUSTEN</span>
+<span style="position: absolute; left: 6px; bottom: 6px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 800; color: #0b2a45; background: rgba(255,255,255,0.9)">EN</span>
+<span aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,0.16) 0%, rgba(0,0,0,0) 7%), linear-gradient(118deg, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0.14) 36%, rgba(255,255,255,0) 37%)"></span>
+</span>
+<span style="display: flex; flex-direction: column; gap: 2px">
+<span style="font-weight: 700; font-size: 14px">Pride and Prejudice</span>
+<span style="font-size: 12px; color: #31506a">{{t.authAusten}}</span>
+<span style="display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; font-weight: 700; color: #1d4a2a"><svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#2a8c10" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>{{t.finished}}</span>
+</span>
+</a>
+</sc-if>
+
+</div>
+</section>
+
+</main>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["en","ja"],"default":"en","section":"Language"},"$preview":{"width":1440,"height":1160}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { lang: null, shelf: 'all', synced: false };
+  }
+  componentDidUpdate(prevProps) {
+    if (prevProps.lang !== this.props.lang && this.state.lang) this.setState({ lang: null });
+  }
+  strings() {
+    return {
+      en: {
+        search: 'Search books, highlights, dictionary…',
+        synced: 'Synced 2 min ago',
+        langLabel: 'Interface language',
+        navLabel: 'Main',
+        library: 'Library',
+        highlights: 'Highlights & Anki',
+        insights: 'Insights',
+        settings: 'Sync & settings',
+        readingNow: 'Reading now',
+        vnMode: 'VN mode',
+        ocr: 'Manga · OCR',
+        connections: 'Connections',
+        hachidoriState: 'Linked · relay on :8771',
+        ankiState: 'Ready · Mining deck',
+        x4State: 'Synced 9 min ago',
+        m5State: 'Last synced 2 days ago',
+        minimize: 'Minimize',
+        maximize: 'Maximize',
+        close: 'Close',
+        continueReading: 'Continue reading',
+        nekoSub: 'I Am a Cat · Natsume Sōseki',
+        nekoWhere: 'Chapter 1 · 34% · about 25 h left at your pace',
+        progressLabel: 'Book progress',
+        furthest: 'Furthest position',
+        thisPc: 'This PC',
+        resume: 'Resume reading',
+        bookInsights: 'Book insights',
+        alsoReading: 'Also reading',
+        rashoMeta: 'VN mode · sentence 2 of 196',
+        postMeta: 'Manga · OCR · page 3 of 186',
+        bocchanMeta: 'Scanned PDF · OCR 128 of 212 pages',
+        today: 'Today',
+        ofGoal: 'of 60 min',
+        ringLabel: '36 of 60 minutes read today',
+        streak: '12-day streak',
+        week: '327 min this week',
+        openInsights: 'Open insights',
+        shelves: 'Shelves',
+        shelfAll: 'All',
+        shelfReading: 'Reading',
+        shelfJa: 'Japanese',
+        shelfEn: 'English',
+        shelfManga: 'Manga & PDF',
+        shelfDone: 'Finished',
+        importBooks: 'Import books',
+        finished: 'Finished',
+        authSoseki: 'Natsume Sōseki',
+        authAkutagawa: 'Akutagawa Ryūnosuke',
+        authKenji: 'Miyazawa Kenji',
+        authDazai: 'Dazai Osamu',
+        authSample: 'Sample manga',
+        authCarroll: 'Lewis Carroll',
+        authAusten: 'Jane Austen',
+        syncTitle: 'Sync · Matcha devices',
+        syncNow: 'Sync now',
+        syncedNow: 'Up to date',
+        count: (n) => n + (n === 1 ? ' book' : ' books')
+      },
+      ja: {
+        search: '本・ハイライト・辞書を検索…',
+        synced: '2分前に同期',
+        langLabel: '表示言語',
+        navLabel: 'メイン',
+        library: 'ライブラリ',
+        highlights: 'ハイライト・Anki',
+        insights: '読書記録',
+        settings: '同期・設定',
+        readingNow: '読書中',
+        vnMode: 'VNモード',
+        ocr: '漫画・OCR',
+        connections: '接続',
+        hachidoriState: 'リンク済み · リレー :8771',
+        ankiState: '準備完了 · Mining デッキ',
+        x4State: '9分前に同期',
+        m5State: '最終同期 2日前',
+        minimize: '最小化',
+        maximize: '最大化',
+        close: '閉じる',
+        continueReading: '続きを読む',
+        nekoSub: '夏目漱石',
+        nekoWhere: '一 · 34% · いつものペースで残り約25時間',
+        progressLabel: '読書の進み具合',
+        furthest: '最も先の位置',
+        thisPc: 'このPC',
+        resume: '続きから読む',
+        bookInsights: 'この本の記録',
+        alsoReading: 'ほかに読んでいる本',
+        rashoMeta: 'VNモード · 196文中2文目',
+        postMeta: '漫画 · OCR · 186ページ中3ページ',
+        bocchanMeta: 'スキャンPDF · OCR 212ページ中128ページ済',
+        today: '今日',
+        ofGoal: '/ 目標60分',
+        ringLabel: '今日は60分中36分読みました',
+        streak: '12日連続',
+        week: '今週 327分',
+        openInsights: '読書記録を開く',
+        shelves: '本棚',
+        shelfAll: 'すべて',
+        shelfReading: '読書中',
+        shelfJa: '日本語',
+        shelfEn: '英語',
+        shelfManga: '漫画・PDF',
+        shelfDone: '読了',
+        importBooks: '本を追加',
+        finished: '読了',
+        authSoseki: '夏目漱石',
+        authAkutagawa: '芥川龍之介',
+        authKenji: '宮沢賢治',
+        authDazai: '太宰治',
+        authSample: 'サンプル漫画',
+        authCarroll: 'ルイス・キャロル',
+        authAusten: 'ジェーン・オースティン',
+        syncTitle: '同期 · Matcha端末',
+        syncNow: '今すぐ同期',
+        syncedNow: '最新です',
+        count: (n) => n + '冊'
+      }
+    };
+  }
+  renderVals() {
+    const lang = this.state.lang || this.props.lang || 'en';
+    const all = this.strings();
+    const t = all[lang] || all.en;
+    const shelf = this.state.shelf || 'all';
+    const sets = {
+      all: ['neko', 'rasho', 'ginga', 'melos', 'kokoro', 'bocchan', 'post', 'alice', 'pride'],
+      reading: ['neko', 'rasho', 'ginga', 'melos', 'bocchan', 'post', 'alice'],
+      ja: ['neko', 'rasho', 'ginga', 'melos', 'kokoro', 'bocchan'],
+      en: ['alice', 'pride'],
+      manga: ['bocchan', 'post'],
+      done: ['kokoro', 'pride']
+    };
+    const ids = sets[shelf] || sets.all;
+    const show = {};
+    sets.all.forEach((id) => { show[id] = ids.indexOf(id) !== -1; });
+    const on = 'linear-gradient(180deg, #f2fbff 0%, #c9ecfd 48%, #94d7f7 52%, #bfe9fc 100%)';
+    const defs = [['all', t.shelfAll], ['reading', t.shelfReading], ['ja', t.shelfJa], ['en', t.shelfEn], ['manga', t.shelfManga], ['done', t.shelfDone]];
+    const tabs = defs.map((d) => {
+      const active = d[0] === shelf;
+      return {
+        key: d[0],
+        label: d[1],
+        pressed: active ? 'true' : 'false',
+        bg: active ? on : 'rgba(255,255,255,0.55)',
+        border: active ? '#4ea7d8' : '#b9dcef',
+        shadow: active ? 'inset 0 1px 0 #ffffff, 0 2px 6px rgba(0,90,150,0.2)' : 'inset 0 1px 0 rgba(255,255,255,0.9)',
+        pick: () => this.setState({ shelf: d[0] })
+      };
+    });
+    return {
+      t: t,
+      langCode: lang,
+      show: show,
+      tabs: tabs,
+      countLabel: t.count(ids.length),
+      enPressed: lang === 'en' ? 'true' : 'false',
+      jaPressed: lang === 'ja' ? 'true' : 'false',
+      enBg: lang === 'en' ? on : 'transparent',
+      jaBg: lang === 'ja' ? on : 'transparent',
+      enBorder: lang === 'en' ? '#4ea7d8' : 'transparent',
+      jaBorder: lang === 'ja' ? '#4ea7d8' : 'transparent',
+      setEn: () => this.setState({ lang: 'en' }),
+      setJa: () => this.setState({ lang: 'ja' }),
+      syncNow: () => this.setState({ synced: true }),
+      syncLabel: this.state.synced ? t.syncedNow : t.syncNow
+    };
+  }
+}
+</script>
+</body>
+</html>

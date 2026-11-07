@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gromit Reader — Manga and scanned PDF</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&amp;family=Noto+Sans+JP:wght@400;500;700;900&amp;family=Noto+Serif+JP:wght@500;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0a5f9e}a:hover{color:#063f6b}
+button{font:inherit}
+:focus-visible{outline:3px solid #0a84d6;outline-offset:2px}
+.gel{transition:filter .15s ease}
+.gel:hover{filter:brightness(1.06) saturate(1.1)}
+.gel:active{filter:brightness(.94)}
+.navi{transition:background-color .15s ease,border-color .15s ease}
+.navi:hover{background-color:rgba(255,255,255,.62);border-color:rgba(255,255,255,.95)}
+.region{transition:background-color .15s ease,box-shadow .15s ease}
+.region:hover{background-color:rgba(120,205,255,.2)}
+.boxes .ch{outline:1px solid rgba(10,132,214,.6);outline-offset:-1px;background:rgba(130,210,255,.14)}
+.boxes .ln{border:1px dashed rgba(10,132,214,.8);border-radius:3px;background:rgba(130,210,255,.12);-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.sw{position:relative;display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
+.sw input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+.sw .track{flex:none;position:relative;width:46px;height:24px;border-radius:999px;background:linear-gradient(180deg,#cfd9e2,#eef3f7);border:1px solid #93a9bb;box-shadow:inset 0 1px 3px rgba(0,30,60,.25)}
+.sw .knob{position:absolute;top:1px;left:1px;width:20px;height:20px;border-radius:50%;background:radial-gradient(circle at 50% 30%,#ffffff,#dfe8ef 60%,#b8c8d6);border:1px solid #8aa0b3;box-shadow:0 1px 3px rgba(0,30,60,.3);transition:left .2s ease}
+.sw input:checked + .track{background:linear-gradient(180deg,#bff0a0 0%,#6fd544 46%,#36b21f 54%,#63d43f 100%);border-color:#3f8f20}
+.sw input:checked + .track .knob{left:23px}
+.sw input:focus-visible + .track{outline:3px solid #0a84d6;outline-offset:2px}
+@keyframes shimmer{0%{transform:translateX(-130%)}100%{transform:translateX(330%)}}
+.shimmer{animation:shimmer 2.8s ease-in-out infinite}
+@keyframes drift{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
+.drift{animation:drift 9s ease-in-out infinite}
+@keyframes pop{from{opacity:0;transform:translateY(6px) scale(.98)}to{opacity:1;transform:none}}
+.pop{animation:pop .18s ease-out}
+@media (prefers-reduced-motion:reduce){.shimmer,.drift,.pop{animation:none}}
+</style>
+</helmet>
+<div lang="{{langCode}}" style="position: relative; min-height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: #9ad9f6; color: #0b2a45; font-family: 'Segoe UI', 'Yu Gothic UI', 'Meiryo UI', 'Noto Sans JP', system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+
+<svg aria-hidden="true" viewBox="0 0 1440 960" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; width: 100%; height: 100%; display: block">
+<defs>
+<linearGradient id="bgSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0a78c8"/><stop offset="0.38" stop-color="#4cbcf0"/><stop offset="0.7" stop-color="#b6e8fc"/><stop offset="1" stop-color="#ecfbff"/></linearGradient>
+<radialGradient id="bgSun" cx="0.86" cy="0.04" r="0.55"><stop offset="0" stop-color="#ffffff" stop-opacity="1"/><stop offset="0.18" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="0.5" stop-color="#e6f8ff" stop-opacity="0.15"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+<linearGradient id="bgHillA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c8f38c"/><stop offset="1" stop-color="#5fb52e"/></linearGradient>
+<linearGradient id="bgHillB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fdc4f"/><stop offset="1" stop-color="#2f8a1c"/></linearGradient>
+<linearGradient id="bgRibbon" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+<radialGradient id="bgBubble" cx="0.32" cy="0.28" r="0.75"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="0.22" stop-color="#ffffff" stop-opacity="0.25"/><stop offset="0.7" stop-color="#d8f6ff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.6"/></radialGradient>
+</defs>
+<rect width="1440" height="960" fill="url(#bgSky)"/>
+<rect width="1440" height="960" fill="url(#bgSun)"/>
+<g fill="#ffffff"><g opacity="0.9"><ellipse cx="250" cy="300" rx="170" ry="40"/><ellipse cx="300" cy="270" rx="96" ry="56"/><ellipse cx="200" cy="282" rx="70" ry="42"/></g><g opacity="0.7"><ellipse cx="1040" cy="410" rx="150" ry="32"/><ellipse cx="1090" cy="386" rx="80" ry="44"/></g></g>
+<path d="M-80 640 C 260 520 620 760 980 610 S 1380 520 1520 560" fill="none" stroke="url(#bgRibbon)" stroke-width="70" opacity="0.55"/>
+<path d="M0 790 C 260 710 560 720 840 780 C 1080 830 1280 800 1440 750 L1440 960 L0 960 Z" fill="url(#bgHillA)"/>
+<path d="M0 880 C 300 820 600 830 860 885 C 1100 935 1300 900 1440 870 L1440 960 L0 960 Z" fill="url(#bgHillB)"/>
+<g class="drift"><circle cx="1210" cy="250" r="54" fill="url(#bgBubble)" stroke="#ffffff" stroke-opacity="0.75" stroke-width="1.5"/><circle cx="120" cy="520" r="38" fill="url(#bgBubble)" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1.2"/></g>
+</svg>
+
+<header style="position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; min-height: 64px; padding: 6px 0 6px 18px; background: linear-gradient(180deg, rgba(255,255,255,0.8) 0%, rgba(236,248,255,0.58) 50%, rgba(196,232,251,0.52) 51%, rgba(214,240,253,0.64) 100%); border-bottom: 1px solid rgba(255,255,255,0.95); box-shadow: 0 1px 0 rgba(4,70,124,0.16), 0 6px 18px rgba(4,70,124,0.1); backdrop-filter: blur(22px) saturate(1.6)">
+<div style="display: flex; align-items: center; gap: 10px">
+<span aria-hidden="true" style="position: relative; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%; background: radial-gradient(circle at 50% 118%, #9af3ff 0%, #18aee8 46%, #0563a6 100%); border: 1px solid #04558f; box-shadow: 0 2px 6px rgba(0,60,110,0.35)"><span style="position: absolute; left: 4px; right: 4px; top: 2px; height: 46%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.95), rgba(255,255,255,0.12))"></span><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="M3 6.5c3-1.2 6-1.2 9 .8 3-2 6-2 9-.8V19c-3-1.2-6-1.2-9 .8-3-2-6-2-9-.8z"/><path d="M12 7.3v12.5"/></svg></span>
+<span style="display: flex; align-items: baseline; gap: 6px"><span style="font-size: 19px; font-weight: 700; letter-spacing: -0.01em; text-shadow: 0 1px 0 rgba(255,255,255,0.9)">Gromit Reader</span></span>
+</div>
+<label style="flex: 1 1 240px; max-width: 520px; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; box-sizing: border-box; border-radius: 999px; background: linear-gradient(180deg, #ffffff, #f0f8fd); border: 1px solid #9cc8e4; box-shadow: inset 0 1px 3px rgba(0,50,90,0.16)">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#2f6b94" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+<input type="search" aria-label="{{t.search}}" placeholder="{{t.search}}" style="flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; color: #0b2a45">
+</label>
+<div style="margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<span style="display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 999px; background: linear-gradient(180deg, #ffffff, #e6f5fd); border: 1px solid #a9d5ee; font-size: 12.5px; font-weight: 600; color: #0b3a5c"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #eaffcf 0%, #52c726 55%, #2a8c10 100%); box-shadow: 0 0 6px rgba(82,199,38,0.85)"></span>{{t.synced}}</span>
+<div role="group" aria-label="{{t.langLabel}}" style="display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,0.6); border: 1px solid #a7cfe8; box-shadow: inset 0 1px 3px rgba(0,50,90,0.14)">
+<button type="button" aria-pressed="{{enPressed}}" onClick="{{setEn}}" class="gel" style="min-width: 54px; height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid {{enBorder}}; background: {{enBg}}; color: #0b2a45; font-weight: 700; font-size: 13px; cursor: pointer">EN</button>
+<button type="button" aria-pressed="{{jaPressed}}" onClick="{{setJa}}" lang="ja" class="gel" style="min-width: 64px; height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid {{jaBorder}}; background: {{jaBg}}; color: #0b2a45; font-weight: 700; font-size: 13px; cursor: pointer">日本語</button>
+</div>
+<div style="display: flex; align-self: flex-start; margin-top: -6px; margin-right: 8px">
+<button type="button" aria-label="{{t.minimize}}" style="width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: flex-start; cursor: default"><span style="display: flex; align-items: center; justify-content: center; width: 100%; height: 26px; border: 1px solid rgba(28,64,100,0.5); border-top: 0; border-right: 0; border-bottom-left-radius: 7px; background: linear-gradient(180deg, rgba(255,255,255,0.92) 0%, rgba(226,239,250,0.8) 50%, rgba(188,213,237,0.8) 51%, rgba(219,236,250,0.9) 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,0.9)"><svg aria-hidden="true" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="#18334d" stroke-width="2" stroke-linecap="round"><path d="M2.5 8.5h7"/></svg></span></button>
+<button type="button" aria-label="{{t.maximize}}" style="width: 44px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: flex-start; cursor: default"><span style="display: flex; align-items: center; justify-content: center; width: 100%; height: 26px; border: 1px solid rgba(28,64,100,0.5); border-top: 0; border-right: 0; background: linear-gradient(180deg, rgba(255,255,255,0.92) 0%, rgba(226,239,250,0.8) 50%, rgba(188,213,237,0.8) 51%, rgba(219,236,250,0.9) 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,0.9)"><svg aria-hidden="true" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="#18334d" stroke-width="1.8"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></span></button>
+<button type="button" aria-label="{{t.close}}" style="width: 58px; height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: flex-start; cursor: default"><span style="display: flex; align-items: center; justify-content: center; width: 100%; height: 26px; border: 1px solid #7e2210; border-top: 0; border-bottom-right-radius: 7px; background: linear-gradient(180deg, #f7c6ba 0%, #e8806a 50%, #cf3d22 51%, #ea6f52 100%); box-shadow: inset 0 1px 0 rgba(255,255,255,0.6)"><svg aria-hidden="true" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"><path d="M3 3l6 6M9 3l-6 6"/></svg></span></button>
+</div>
+</div>
+</header>
+
+<div style="position: relative; z-index: 1; flex: 1; display: flex; flex-wrap: wrap; align-items: stretch; gap: 16px; padding: 16px">
+
+<nav aria-label="{{t.navLabel}}" style="flex: 1 1 76px; display: flex; flex-wrap: wrap; align-content: flex-start; justify-content: center; gap: 8px; padding: 12px 10px; background: linear-gradient(180deg, rgba(255,255,255,0.76), rgba(255,255,255,0.52)); border: 1px solid rgba(255,255,255,0.95); border-radius: 18px; box-shadow: 0 14px 34px rgba(3,58,104,0.16), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<a href="Main.dc.html" aria-label="{{t.library}}" title="{{t.library}}" class="navi" style="flex: 0 0 52px; height: 52px; display: flex; align-items: center; justify-content: center; border-radius: 14px; border: 1px solid transparent"><span aria-hidden="true" style="position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 50% 120%, #92f1ff 0%, #1aa6e6 52%, #0a62a6 100%); border: 1px solid #0a5592; box-shadow: 0 2px 4px rgba(0,60,110,0.3)"><span style="position: absolute; left: 3px; right: 3px; top: 1px; height: 48%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="M5 4.5h3.5v15H5zM10.5 4.5H14v15h-3.5zM16 6l3.3-.9 3 13.2-3.3.9z"/></svg></span></a>
+<a href="Highlights.dc.html" aria-label="{{t.highlights}}" title="{{t.highlights}}" class="navi" style="flex: 0 0 52px; height: 52px; display: flex; align-items: center; justify-content: center; border-radius: 14px; border: 1px solid transparent"><span aria-hidden="true" style="position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 50% 120%, #fff3a8 0%, #f6b21f 52%, #c46f05 100%); border: 1px solid #a65d06; box-shadow: 0 2px 4px rgba(110,60,0,0.3)"><span style="position: absolute; left: 3px; right: 3px; top: 1px; height: 48%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="M14.5 4.5l5 5L11 18H6v-5z"/><path d="M4 21h9"/></svg></span></a>
+<a href="Insights.dc.html" aria-label="{{t.insights}}" title="{{t.insights}}" class="navi" style="flex: 0 0 52px; height: 52px; display: flex; align-items: center; justify-content: center; border-radius: 14px; border: 1px solid transparent"><span aria-hidden="true" style="position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 50% 120%, #9ffff0 0%, #19c2b4 52%, #0a7f86 100%); border: 1px solid #0a6e74; box-shadow: 0 2px 4px rgba(0,80,80,0.3)"><span style="position: absolute; left: 3px; right: 3px; top: 1px; height: 48%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.9), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" style="position: relative"><path d="M5 20v-6M12 20V6M19 20v-9"/></svg></span></a>
+<a href="Settings.dc.html" aria-label="{{t.settings}}" title="{{t.settings}}" class="navi" style="flex: 0 0 52px; height: 52px; display: flex; align-items: center; justify-content: center; border-radius: 14px; border: 1px solid transparent"><span aria-hidden="true" style="position: relative; display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 50% 120%, #ffffff 0%, #c3d3e1 52%, #7a90a4 100%); border: 1px solid #5b7084; box-shadow: 0 2px 4px rgba(20,40,60,0.3)"><span style="position: absolute; left: 3px; right: 3px; top: 1px; height: 48%; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.95), rgba(255,255,255,0.1))"></span><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#163049" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="position: relative"><path d="M19.5 10A8 8 0 0 0 5.6 7.2"/><path d="M5 3.5v4h4"/><path d="M4.5 14a8 8 0 0 0 13.9 2.8"/><path d="M19 20.5v-4h-4"/></svg></span></a>
+<span aria-hidden="true" style="flex: 0 0 44px; height: 1px; margin: 4px 0; background: rgba(10,70,120,0.2)"></span>
+<a href="Reader.dc.html" aria-label="吾輩は猫である" title="吾輩は猫である" class="navi" style="flex: 0 0 52px; height: 64px; display: flex; align-items: center; justify-content: center; border-radius: 14px; border: 1px solid transparent"><span aria-hidden="true" style="width: 30px; height: 44px; border-radius: 3px 5px 5px 3px; background: linear-gradient(165deg, #fff7e6, #e9b871); box-shadow: 0 2px 5px rgba(0,40,80,0.3)"></span></a>
+<a href="VNMode.dc.html" aria-label="羅生門 · VN" title="羅生門" class="navi" style="flex: 0 0 52px; height: 64px; display: flex; align-items: center; justify-content: center; border-radius: 14px; border: 1px solid transparent"><span aria-hidden="true" style="width: 30px; height: 44px; border-radius: 3px 5px 5px 3px; background: linear-gradient(180deg, #2a0b08, #7a2116 55%, #c9492e); box-shadow: 0 2px 5px rgba(0,40,80,0.3)"></span></a>
+<a href="Manga.dc.html" aria-current="page" aria-label="空色ポスト 1 · OCR" title="空色ポスト 1" style="flex: 0 0 52px; height: 64px; display: flex; align-items: center; justify-content: center; border-radius: 14px; background: linear-gradient(180deg, #f4fcff 0%, #d6f0fd 49%, #b9e4fa 50%, #d3f0fd 100%); border: 1px solid #7fc3ea; box-shadow: inset 0 1px 0 #ffffff, 0 2px 6px rgba(0,80,140,0.14)"><span aria-hidden="true" style="width: 30px; height: 44px; border-radius: 3px 5px 5px 3px; background: linear-gradient(180deg, #2aa8ec, #8fd8fa 60%, #e9f9ff); box-shadow: 0 2px 5px rgba(0,40,80,0.3)"></span></a>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 8px 10px 8px 8px; border-radius: 999px; background: linear-gradient(180deg, rgba(255,255,255,0.84), rgba(255,255,255,0.6)); border: 1px solid rgba(255,255,255,0.95); box-shadow: 0 10px 26px rgba(3,58,104,0.14), inset 0 1px 0 #ffffff; backdrop-filter: blur(18px) saturate(1.5)">
+<a href="Main.dc.html" class="gel" style="display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px 0 10px; border-radius: 999px; text-decoration: none; color: #0b2a45; font-weight: 600; background: linear-gradient(180deg, #ffffff 0%, #eef5fa 48%, #dbe7f0 52%, #eaf3f9 100%); border: 1px solid #9fb9cc; box-shadow: inset 0 1px 0 #ffffff"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#0b2a45" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg>{{t.library}}</a>
+<div style="display: flex; flex-direction: column; line-height: 1.25; min-width: 0"><span lang="ja" style="font-weight: 700; font-size: 16px">{{bookTitle}}</span><span style="font-size: 12px; color: #31506a">{{bookSub}}</span></div>
+<span style="display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 2px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 700; color: #183f0a; background: linear-gradient(180deg, #f7fff0, #ddf6c8); border: 1px solid #8fcf6a"><svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#183f0a" stroke-width="2" stroke-linejoin="round"><path d="M11 3l1.8 4.7 4.7 1.8-4.7 1.8L11 16l-1.8-4.7L4.5 9.5l4.7-1.8z"/><path d="M18 14l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>{{autoStatus}}</span>
+<div style="margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
+<div role="group" aria-label="{{t.source}}" style="display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,0.6); border: 1px solid #a7cfe8">
+<button type="button" aria-pressed="{{mPressed}}" onClick="{{showManga}}" class="gel" style="height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid {{mBorder}}; background: {{mBg}}; color: #0b2a45; font-weight: 700; font-size: 13px; cursor: pointer">{{t.tabManga}}</button>
+<button type="button" aria-pressed="{{pPressed}}" onClick="{{showPdf}}" class="gel" style="height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid {{pBorder}}; background: {{pBg}}; color: #0b2a45; font-weight: 700; font-size: 13px; cursor: pointer">{{t.tabPdf}}</button>
+</div>
+<div style="display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,0.6); border: 1px solid #a7cfe8">
+<button type="button" aria-label="{{t.nextPage}}" onClick="{{pageFwd}}" class="gel" style="width: 44px; height: 44px; border-radius: 50%; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#0b2a45" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg></button>
+<span style="min-width: 96px; text-align: center; font-weight: 600; font-size: 13px">{{pageLabel}}</span>
+<button type="button" aria-label="{{t.prevPage}}" onClick="{{pageBack}}" class="gel" style="width: 44px; height: 44px; border-radius: 50%; border: 0; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#0b2a45" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
+</div>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px">
+
+<div style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; justify-content: center; overflow-x: auto; padding: 24px 16px; border-radius: 18px; background: linear-gradient(180deg, rgba(255,255,255,0.5), rgba(220,240,252,0.4)); border: 1px solid rgba(255,255,255,0.9); box-shadow: inset 0 1px 0 #ffffff, inset 0 0 40px rgba(0,80,140,0.08), 0 14px 34px rgba(3,58,104,0.14); backdrop-filter: blur(14px)">
+
+<sc-if value="{{isManga}}" hint-placeholder-val="{{ true }}">
+<div class="{{boxClass}}" style="position: relative; flex: none; width: 440px; height: 628px; background: #ffffff; box-shadow: 0 18px 40px rgba(0,40,80,0.3), 0 0 0 1px rgba(0,0,0,0.08)">
+<svg aria-hidden="true" viewBox="0 0 440 628" width="440" height="628" style="position: absolute; inset: 0; display: block">
+<defs>
+<pattern id="tone" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.15" fill="#1d1d1f"/></pattern>
+<pattern id="toneFine" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="0.75" fill="#1d1d1f"/></pattern>
+<linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#000000"/></linearGradient>
+<mask id="skyMaskA" maskUnits="userSpaceOnUse" x="16" y="16" width="408" height="150"><rect x="16" y="16" width="408" height="150" fill="url(#fade)"/></mask>
+<mask id="skyMaskD" maskUnits="userSpaceOnUse" x="16" y="446" width="408" height="120"><rect x="16" y="446" width="408" height="120" fill="url(#fade)"/></mask>
+<mask id="groundMaskB" maskUnits="userSpaceOnUse" x="226" y="340" width="198" height="96"><rect x="226" y="340" width="198" height="96" fill="url(#fade)"/></mask>
+<clipPath id="clipA"><rect x="16" y="16" width="408" height="214"/></clipPath>
+<clipPath id="clipB"><rect x="226" y="240" width="198" height="196"/></clipPath>
+<clipPath id="clipC"><rect x="16" y="240" width="200" height="196"/></clipPath>
+<clipPath id="clipD"><rect x="16" y="446" width="408" height="166"/></clipPath>
+</defs>
+<g clip-path="url(#clipA)">
+<rect x="16" y="16" width="408" height="150" fill="url(#tone)" mask="url(#skyMaskA)"/>
+<path d="M112 120 C 102 102 120 88 138 94 C 142 74 172 68 186 84 C 198 70 228 76 228 96 C 246 96 254 114 242 124 Z" fill="#ffffff" stroke="#111111" stroke-width="2"/>
+<path d="M16 200 C 120 170 270 168 424 186 L 424 230 L 16 230 Z" fill="#ffffff" stroke="#111111" stroke-width="2"/>
+<g stroke="#111111" stroke-width="1.2" stroke-linecap="round"><path d="M60 196l3-7M74 193l2-6M140 186l3-7M156 184l2-6M300 182l3-7M318 183l2-6M360 186l3-7M392 188l2-6"/></g>
+<rect x="246" y="168" width="4" height="20" fill="#111111"/>
+<rect x="234" y="128" width="28" height="42" rx="4" fill="url(#tone)" stroke="#111111" stroke-width="2"/>
+<path d="M232 132 Q 248 112 264 132 Z" fill="#111111"/>
+<rect x="240" y="138" width="16" height="3" fill="#111111"/>
+<rect x="240" y="150" width="16" height="10" fill="#ffffff" stroke="#111111" stroke-width="1"/>
+</g>
+<rect x="16" y="16" width="408" height="214" fill="none" stroke="#111111" stroke-width="2.5"/>
+<rect x="26" y="26" width="40" height="96" fill="#ffffff" stroke="#111111" stroke-width="1.5"/>
+<ellipse cx="364" cy="96" rx="50" ry="70" fill="#ffffff" stroke="#111111" stroke-width="2"/>
+<path d="M324 139 L 302 178 L 338 154 Z" fill="#ffffff"/>
+<path d="M325.7 141 L 302 178 L 335.3 153.3" fill="none" stroke="#111111" stroke-width="2" stroke-linejoin="round"/>
+<g clip-path="url(#clipB)">
+<rect x="226" y="340" width="198" height="96" fill="url(#toneFine)" mask="url(#groundMaskB)"/>
+<g transform="rotate(-10 300 362)"><rect x="244" y="330" width="112" height="70" fill="#ffffff" stroke="#111111" stroke-width="2"/><path d="M244 330 L 300 370 L 356 330" fill="none" stroke="#111111" stroke-width="1.6"/><rect x="326" y="338" width="22" height="26" fill="#ffffff" stroke="#111111" stroke-width="1.2"/><path d="M330 356 c 2 -6 8 -6 9 -1 c 4 -1 6 3 3 5 z" fill="#ffffff" stroke="#111111" stroke-width="0.9"/><path d="M256 384h40M256 392h28" stroke="#111111" stroke-width="1.2" stroke-linecap="round"/></g>
+<path d="M240 300l8 8M232 318h10M252 288v10" stroke="#111111" stroke-width="1.5" stroke-linecap="round"/>
+</g>
+<rect x="226" y="240" width="198" height="196" fill="none" stroke="#111111" stroke-width="2.5"/>
+<ellipse cx="388" cy="304" rx="30" ry="52" fill="#ffffff" stroke="#111111" stroke-width="2"/>
+<path d="M362 335 L 352 372 L 375 351 Z" fill="#ffffff"/>
+<path d="M365 337.4 L 352 372 L 373 349" fill="none" stroke="#111111" stroke-width="2" stroke-linejoin="round"/>
+<g clip-path="url(#clipC)">
+<path d="M150 330h60M160 342h50M140 354h70M170 366h40M128 378h82M150 390h60" stroke="#111111" stroke-width="1.2"/>
+<path d="M44 330 L 176 290 L 98 362 Z" fill="#ffffff" stroke="#111111" stroke-width="2" stroke-linejoin="round"/>
+<path d="M98 362 L 110 318 L 176 290" fill="none" stroke="#111111" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M98 362 L 110 318 L 128 330 Z" fill="url(#toneFine)"/>
+</g>
+<rect x="16" y="240" width="200" height="196" fill="none" stroke="#111111" stroke-width="2.5"/>
+<g clip-path="url(#clipD)">
+<rect x="16" y="446" width="408" height="120" fill="url(#tone)" mask="url(#skyMaskD)"/>
+<path d="M180 566 C 172 552 186 542 200 546 C 204 532 226 528 236 540 C 246 530 266 536 266 550 C 280 550 286 562 276 568 Z" fill="#ffffff" stroke="#111111" stroke-width="1.6"/>
+<path d="M40 590 C 34 580 44 572 54 575 C 58 565 74 563 80 572 C 88 566 102 570 102 580 C 112 580 116 590 108 594 Z" fill="#ffffff" stroke="#111111" stroke-width="1.4"/>
+<path d="M424 604 C 330 566 230 474 136 496" fill="none" stroke="#111111" stroke-width="1.4" stroke-dasharray="6 6"/>
+<path d="M98 500 L 138 484 L 114 510 Z" fill="#ffffff" stroke="#111111" stroke-width="1.6" stroke-linejoin="round"/>
+</g>
+<rect x="16" y="446" width="408" height="166" fill="none" stroke="#111111" stroke-width="2.5"/>
+<ellipse cx="370" cy="528" rx="44" ry="66" fill="#ffffff" stroke="#111111" stroke-width="2"/>
+</svg>
+
+<span lang="ja" style="position: absolute; left: 30px; top: 32px; width: 32px; height: 86px; writing-mode: vertical-rl; font-family: 'Noto Serif JP', serif; font-weight: 700; font-size: 13px; line-height: 1.5; color: #111111"><span class="ch">春</span><span class="ch">、</span><span class="ch">丘</span><span class="ch">の</span><span class="ch">上</span><span class="ch">。</span></span>
+<span lang="ja" style="position: absolute; left: 330px; top: 58px; width: 68px; height: 80px; writing-mode: vertical-rl; font-family: 'Noto Sans JP', sans-serif; font-weight: 700; font-size: 15px; line-height: 1.5; color: #111111"><span class="ch">今</span><span class="ch">日</span><span class="ch">も</span><span class="ch">、</span><br><span class="ch">空</span><span class="ch">に</span><span class="ch">手</span><span class="ch">紙</span><span class="ch">を</span><br><span class="ch">出</span><span class="ch">そ</span><span class="ch">う</span><span class="ch">。</span></span>
+<span lang="ja" style="position: absolute; left: 366px; top: 280px; width: 46px; height: 50px; writing-mode: vertical-rl; font-family: 'Noto Sans JP', sans-serif; font-weight: 700; font-size: 15px; line-height: 1.5; color: #111111"><span class="ch">宛</span><span class="ch">先</span><span class="ch">は</span><br><span class="ch">…</span><span class="ch">…</span></span>
+<span aria-hidden="true" lang="ja" style="position: absolute; left: 38px; top: 254px; transform: rotate(-14deg); font-family: 'M PLUS Rounded 1c', sans-serif; font-weight: 800; font-size: 40px; line-height: 1; color: #ffffff; text-shadow: 2px 0 #111111, -2px 0 #111111, 0 2px #111111, 0 -2px #111111, 1.5px 1.5px #111111, -1.5px -1.5px #111111, 1.5px -1.5px #111111, -1.5px 1.5px #111111">すっ</span>
+<span lang="ja" style="position: absolute; left: 336px; top: 482px; width: 68px; height: 92px; writing-mode: vertical-rl; font-family: 'Noto Sans JP', sans-serif; font-weight: 700; font-size: 15px; line-height: 1.5; color: #111111"><span class="ch">雲</span><span class="ch">の</span><span class="ch">上</span><span class="ch">ま</span><span class="ch">で</span><span class="ch">、</span><br><span class="ch">届</span><span class="ch">く</span><span class="ch">と</span><br><span class="ch">い</span><span class="ch">い</span><span class="ch">な</span><span class="ch">。</span></span>
+
+<sc-for list="{{regions}}" as="r" hint-placeholder-count="4">
+<button type="button" class="region" aria-label="{{r.label}}" aria-pressed="{{r.pressed}}" onClick="{{r.pick}}" style="position: absolute; left: {{r.x}}px; top: {{r.y}}px; width: {{r.w}}px; height: {{r.h}}px; padding: 0; border-radius: 8px; cursor: pointer; background: {{r.bg}}; border: {{r.border}}; box-shadow: {{r.shadow}}"></button>
+</sc-for>
+
+<sc-if value="{{mPop}}" hint-placeholder-val="{{ true }}">
+<div role="dialog" aria-label="Hachidori" class="pop" style="position: absolute; z-index: 5; left: {{popX}}px; top: {{popY}}px; width: 300px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 6px 14px 14px; border-radius: 16px; background: linear-gradient(180deg, rgba(255,255,255,0.96), rgba(238,248,255,0.93)); border: 1px solid #ffffff; box-shadow: 0 22px 48px rgba(3,45,85,0.36), 0 0 0 1px rgba(40,140,200,0.4), inset 0 1px 0 #ffffff; backdrop-filter: blur(20px) saturate(1.6)">
+<div style="display: flex; align-items: center; gap: 8px">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#0a6eb0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.5C5.7 4.6 8 4.7 10 6v12c-2-1.3-4.3-1.4-6.5-.5z"/><circle cx="16.5" cy="12.5" r="3.5"/><path d="m19 15 2.5 2.5"/></svg>
+<span style="font-weight: 800; font-size: 13px; color: #0b3a5c">Hachidori</span>
+<span style="padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #0b3a5c; background: #e1f3fc; border: 1px solid #a9d5ee">OCR</span>
+<button type="button" aria-label="{{t.closePopup}}" onClick="{{closePop}}" style="margin-left: auto; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; cursor: pointer"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#31506a" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+</div>
+<sc-if value="{{rA}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: flex-end; gap: 12px"><span lang="ja" style="display: flex; flex-direction: column; line-height: 1.1"><span style="font-size: 12px; color: #31506a">だす</span><span style="font-family: 'Noto Serif JP', serif; font-size: 30px; font-weight: 700">出す</span></span><span lang="ja" aria-label="{{t.pitch}} 1" style="display: inline-flex; margin-bottom: 6px; font-size: 15px; line-height: 1"><span style="padding: 4px 1px 0; border-top: 2px solid #0a6eb0; border-right: 2px solid #0a6eb0">だ</span><span style="padding: 4px 1px 0">す</span><span style="margin-left: 8px; padding: 1px 6px; border-radius: 6px; font-size: 12px; font-weight: 700; color: #0a4f80; background: #e1f3fc; border: 1px solid #a9d5ee">1</span></span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px"><span lang="ja" style="padding: 1px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; color: #4a2a00; background: #ffe7a8; border: 1px solid #e0b040">出そう « {{t.volitional}}</span><span style="padding: 1px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; color: #ffffff; background: #3c6e8f">{{t.godanVt}}</span></div>
+<ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; line-height: 1.4"><li>to take out; to get out</li><li>to put out; to show</li><li>to send (e.g. a letter)</li></ol>
+</div>
+</sc-if>
+<sc-if value="{{rB}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: flex-end; gap: 12px"><span lang="ja" style="display: flex; flex-direction: column; line-height: 1.1"><span style="font-size: 12px; color: #31506a">あてさき</span><span style="font-family: 'Noto Serif JP', serif; font-size: 30px; font-weight: 700">宛先</span></span><span lang="ja" aria-label="{{t.pitch}} 0" style="display: inline-flex; margin-bottom: 6px; font-size: 15px; line-height: 1"><span style="padding: 4px 1px 0">あ</span><span style="padding: 4px 1px 0; border-top: 2px solid #0a6eb0">て</span><span style="padding: 4px 1px 0; border-top: 2px solid #0a6eb0">さ</span><span style="padding: 4px 1px 0; border-top: 2px solid #0a6eb0">き</span><span style="margin-left: 8px; padding: 1px 6px; border-radius: 6px; font-size: 12px; font-weight: 700; color: #0a4f80; background: #e1f3fc; border: 1px solid #a9d5ee">0</span></span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px"><span style="padding: 1px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; color: #ffffff; background: #3c6e8f">{{t.noun}}</span><span style="padding: 1px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; color: #173d02; background: #d7f5b3; border: 1px solid #8fcf6a">{{t.common}}</span></div>
+<ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; line-height: 1.4"><li>address; destination (of mail, etc.)</li></ol>
+</div>
+</sc-if>
+<sc-if value="{{rD}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: flex-end; gap: 12px"><span lang="ja" style="display: flex; flex-direction: column; line-height: 1.1"><span style="font-size: 12px; color: #31506a">とどく</span><span style="font-family: 'Noto Serif JP', serif; font-size: 30px; font-weight: 700">届く</span></span><span lang="ja" aria-label="{{t.pitch}} 2" style="display: inline-flex; margin-bottom: 6px; font-size: 15px; line-height: 1"><span style="padding: 4px 1px 0">と</span><span style="padding: 4px 1px 0; border-top: 2px solid #0a6eb0; border-right: 2px solid #0a6eb0">ど</span><span style="padding: 4px 1px 0">く</span><span style="margin-left: 8px; padding: 1px 6px; border-radius: 6px; font-size: 12px; font-weight: 700; color: #0a4f80; background: #e1f3fc; border: 1px solid #a9d5ee">2</span></span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px"><span style="padding: 1px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; color: #ffffff; background: #3c6e8f">{{t.godanVi}}</span></div>
+<ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; line-height: 1.4"><li>to reach; to get to</li><li>to be delivered; to arrive</li></ol>
+</div>
+</sc-if>
+<sc-if value="{{rCap}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: flex-end; gap: 12px"><span lang="ja" style="display: flex; flex-direction: column; line-height: 1.1"><span style="font-size: 12px; color: #31506a">おか</span><span style="font-family: 'Noto Serif JP', serif; font-size: 30px; font-weight: 700">丘</span></span><span lang="ja" aria-label="{{t.pitch}} 0" style="display: inline-flex; margin-bottom: 6px; font-size: 15px; line-height: 1"><span style="padding: 4px 1px 0">お</span><span style="padding: 4px 1px 0; border-top: 2px solid #0a6eb0">か</span><span style="margin-left: 8px; padding: 1px 6px; border-radius: 6px; font-size: 12px; font-weight: 700; color: #0a4f80; background: #e1f3fc; border: 1px solid #a9d5ee">0</span></span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px"><span style="padding: 1px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; color: #ffffff; background: #3c6e8f">{{t.noun}}</span></div>
+<ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; line-height: 1.4"><li>hill; height; knoll</li></ol>
+</div>
+</sc-if>
+<button type="button" onClick="{{mine}}" class="gel" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 14px; border-radius: 999px; cursor: pointer; font-weight: 700; color: #173d02; background: {{mineBg}}; border: 1px solid #5ea52a; box-shadow: inset 0 1px 0 #ffffff"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#173d02" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="{{mineIcon}}"/></svg>{{mineLabel}}</button>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{isPdf}}" hint-placeholder-val="{{ false }}">
+<div class="{{boxClass}}" style="position: relative; flex: none; width: 440px; height: 628px; overflow: hidden; background: radial-gradient(ellipse at 50% 45%, #f8f2e2 0%, #efe5cb 68%, #e0d0a8 100%); box-shadow: 0 18px 40px rgba(0,40,80,0.3), 0 0 0 1px rgba(60,40,10,0.15); transform: rotate(-0.5deg)">
+<svg aria-hidden="true" width="440" height="628" style="position: absolute; inset: 0"><filter id="paperGrain"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter><rect width="440" height="628" filter="url(#paperGrain)" opacity="0.1"/></svg>
+<span aria-hidden="true" style="position: absolute; left: 0; top: 0; bottom: 0; width: 14px; background: linear-gradient(90deg, rgba(70,50,20,0.3), rgba(70,50,20,0))"></span>
+<span lang="ja" style="position: absolute; top: 22px; left: 30px; font-family: 'Noto Serif JP', serif; font-size: 11px; letter-spacing: 0.2em; color: #5a4a33">坊っちゃん</span>
+<span lang="ja" style="position: absolute; bottom: 22px; left: 0; right: 0; text-align: center; font-family: 'Noto Serif JP', serif; font-size: 11px; color: #5a4a33">一</span>
+<div lang="ja" style="position: absolute; top: 54px; bottom: 56px; left: 36px; right: 40px; writing-mode: vertical-rl; font-family: 'Noto Serif JP', 'Yu Mincho', serif; font-size: 17px; line-height: 2.05; color: #2b2620; text-shadow: 0 0 0.8px rgba(40,30,20,0.6); overflow: hidden; text-align: justify">
+<span class="ln"><ruby>親譲<rt>おやゆず</rt></ruby>りの<button type="button" aria-label="{{t.lookUp}} 無鉄砲" aria-expanded="{{pdfOpen}}" onClick="{{lookMuteppo}}" style="display: inline; margin: 0; padding: 0; border: 0; border-radius: 3px; font: inherit; line-height: inherit; color: inherit; writing-mode: inherit; text-shadow: inherit; cursor: pointer; background: {{mutBg}}; box-shadow: {{mutShadow}}"><ruby>無鉄砲<rt>むてっぽう</rt></ruby></button>で<ruby>小供<rt>こども</rt></ruby>の時から損ばかりしている。</span><span class="ln">小学校に居る時分学校の二階から飛び降りて一週間ほど腰を抜かした事がある。</span><span class="ln">なぜそんな<ruby>無闇<rt>むやみ</rt></ruby>をしたと聞く人があるかも知れぬ。</span><span class="ln">別段深い理由でもない。</span><span class="ln">新築の二階から首を出していたら、同級生の一人が冗談に、いくら威張っても、そこから飛び降りる事は出来まい。</span><span class="ln">弱虫やーい。</span><span class="ln">と<ruby>囃<rt>はや</rt></ruby>したからである。</span><span class="ln">小使に負ぶさって帰って来た時、おやじが大きな眼をして二階ぐらいから飛び降りて腰を抜かす奴があるかと云ったから、この次は抜かさずに飛んで見せますと答えた。</span>
+</div>
+<sc-if value="{{pdfPop}}" hint-placeholder-val="{{ true }}">
+<div role="dialog" aria-label="Hachidori" class="pop" style="position: absolute; z-index: 5; left: 40px; top: 120px; width: 290px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 6px 14px 14px; border-radius: 16px; background: linear-gradient(180deg, rgba(255,255,255,0.96), rgba(238,248,255,0.93)); border: 1px solid #ffffff; box-shadow: 0 22px 48px rgba(3,45,85,0.36), 0 0 0 1px rgba(40,140,200,0.4), inset 0 1px 0 #ffffff; backdrop-filter: blur(20px) saturate(1.6); transform: rotate(0.5deg)">
+<div style="display: flex; align-items: center; gap: 8px">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#0a6eb0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5.5C5.7 4.6 8 4.7 10 6v12c-2-1.3-4.3-1.4-6.5-.5z"/><circle cx="16.5" cy="12.5" r="3.5"/><path d="m19 15 2.5 2.5"/></svg>
+<span style="font-weight: 800; font-size: 13px; color: #0b3a5c">Hachidori</span>
+<span style="padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #0b3a5c; background: #e1f3fc; border: 1px solid #a9d5ee">OCR</span>
+<button type="button" aria-label="{{t.closePopup}}" onClick="{{closePdfPop}}" style="margin-left: auto; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; cursor: pointer"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#31506a" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+</div>
+<span lang="ja" style="display: flex; flex-direction: column; line-height: 1.1"><span style="font-size: 12px; color: #31506a">むてっぽう</span><span style="font-family: 'Noto Serif JP', serif; font-size: 30px; font-weight: 700">無鉄砲</span></span>
+<div style="display: flex; flex-wrap: wrap; gap: 6px"><span style="padding: 1px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; color: #ffffff; background: #3c6e8f">{{t.naAdj}}</span><span style="padding: 1px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; color: #ffffff; background: #3c6e8f">{{t.noun}}</span></div>
+<ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; line-height: 1.4"><li>reckless; rash; foolhardy</li></ol>
+<button type="button" onClick="{{mine}}" class="gel" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 14px; border-radius: 999px; cursor: pointer; font-weight: 700; color: #173d02; background: {{mineBg}}; border: 1px solid #5ea52a; box-shadow: inset 0 1px 0 #ffffff"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#173d02" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="{{mineIcon}}"/></svg>{{mineLabel}}</button>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+</div>
+
+<div role="group" aria-label="{{t.pages}}" style="display: flex; gap: 10px; overflow-x: auto; padding: 10px 12px; border-radius: 16px; background: linear-gradient(180deg, rgba(255,255,255,0.76), rgba(255,255,255,0.54)); border: 1px solid rgba(255,255,255,0.95); box-shadow: 0 10px 26px rgba(3,58,104,0.12), inset 0 1px 0 #ffffff; backdrop-filter: blur(14px)">
+<sc-for list="{{thumbs}}" as="p" hint-placeholder-count="8">
+<button type="button" aria-label="{{p.label}}" aria-current="{{p.current}}" onClick="{{p.pick}}" style="flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 52px; padding: 4px 0; border-radius: 10px; cursor: pointer; background: {{p.bg}}; border: 1px solid {{p.border}}">
+<span aria-hidden="true" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 3fr 3fr 2fr; gap: 2px; width: 34px; height: 48px; padding: 2px; box-sizing: border-box; background: {{p.paper}}; box-shadow: 0 1px 3px rgba(0,30,60,0.35)"><span style="grid-column: 1 / 3; border: 1px solid {{p.ink}}"></span><span style="border: 1px solid {{p.ink}}"></span><span style="border: 1px solid {{p.ink}}"></span><span style="grid-column: 1 / 3; border: 1px solid {{p.ink}}"></span></span>
+<span style="font-size: 11.5px; font-weight: 700">{{p.n}}</span>
+</button>
+</sc-for>
+</div>
+</div>
+
+
+</div>
+</main>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"lang":{"editor":"enum","options":["en","ja"],"default":"en","section":"Language"},"$preview":{"width":1440,"height":1040}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { lang: null, tab: 'manga', region: 'a', pdfWord: true, boxes: false, furi: true, gpu: true, engine: 'pp', page: 3, pdfPage: 1, mined: {}, ocrPages: 128, paused: false };
+  }
+  componentDidMount() {
+    this.tick = setInterval(() => {
+      if (!this.state.paused && this.state.ocrPages < 212) this.setState((s) => ({ ocrPages: s.ocrPages + 1 }));
+    }, 1500);
+  }
+  componentWillUnmount() {
+    clearInterval(this.tick);
+  }
+  componentDidUpdate(prevProps) {
+    if (prevProps.lang !== this.props.lang && this.state.lang) this.setState({ lang: null });
+  }
+  strings() {
+    return {
+      en: {
+        search: 'Search books, highlights, dictionary…',
+        synced: 'Synced 2 min ago',
+        langLabel: 'Interface language',
+        navLabel: 'Main',
+        library: 'Library',
+        highlights: 'Highlights & Anki',
+        insights: 'Insights',
+        settings: 'Sync & settings',
+        minimize: 'Minimize',
+        maximize: 'Maximize',
+        close: 'Close',
+        source: 'Source',
+        tabManga: 'Manga',
+        tabPdf: 'Scanned PDF',
+        mangaSub: 'Sample manga · right to left',
+        pdfSub: 'Natsume Sōseki · scan with no text layer',
+        pageOf: (n, total) => 'Page ' + n + ' of ' + total,
+        prevPage: 'Previous page',
+        nextPage: 'Next page',
+        pages: 'Pages',
+        pageN: (n) => 'Page ' + n,
+        closePopup: 'Close dictionary',
+        lookUp: 'Look up',
+        pitch: 'Pitch accent',
+        volitional: 'volitional',
+        godanVt: 'godan verb · transitive',
+        godanVi: 'godan verb · intransitive',
+        noun: 'noun',
+        naAdj: 'na-adjective',
+        common: 'common',
+        mine: 'Mine with picture',
+        minePdf: 'Mine with picture',
+        mined: 'Added to Anki',
+        region: 'Text region',
+        engineBy: 'chidoripop engines',
+        statusManga: '4 text regions · read right to left',
+        statusPdf: '8 lines · vertical · furigana removed',
+        engineLegend: 'Engine',
+        ppName: 'PP-OCR · manga',
+        ppDesc: 'Manga and stylized text',
+        meikiName: 'meikiocr',
+        meikiDesc: 'Trained on game text',
+        vocrName: 'VOCR',
+        vocrDesc: 'VN dialogue · horizontal lines only',
+        oneName: 'OneOCR',
+        screenName: 'Screen AI',
+        notInstalled: 'Not installed · set up through owocr',
+        optLegend: 'Options',
+        optBoxes: 'Show character boxes',
+        optFuri: 'Leave out furigana',
+        optGpu: 'GPU acceleration (DirectML)',
+        wholeBook: 'Whole book',
+        mangaDone: 'All 186 pages read · the text is searchable',
+        pdfLine: (n) => 'Adding a text layer · ' + n + ' of 212 pages',
+        pause: 'Pause',
+        resume: 'Resume',
+        recognized: 'Recognized text',
+        autoManga: 'Text found automatically',
+        autoPdf: (n) => 'Making the scan searchable · ' + n + ' of 212 pages'
+      },
+      ja: {
+        search: '本・ハイライト・辞書を検索…',
+        synced: '2分前に同期',
+        langLabel: '表示言語',
+        navLabel: 'メイン',
+        library: 'ライブラリ',
+        highlights: 'ハイライト・Anki',
+        insights: '読書記録',
+        settings: '同期・設定',
+        minimize: '最小化',
+        maximize: '最大化',
+        close: '閉じる',
+        source: '表示する資料',
+        tabManga: '漫画',
+        tabPdf: 'スキャンPDF',
+        mangaSub: 'サンプル漫画 · 右から左へ',
+        pdfSub: '夏目漱石 · テキストなしのスキャン',
+        pageOf: (n, total) => total + 'ページ中' + n + 'ページ',
+        prevPage: '前のページ',
+        nextPage: '次のページ',
+        pages: 'ページ一覧',
+        pageN: (n) => n + 'ページ',
+        closePopup: '辞書を閉じる',
+        lookUp: '調べる',
+        pitch: 'アクセント',
+        volitional: '意志形',
+        godanVt: '五段動詞 · 他動詞',
+        godanVi: '五段動詞 · 自動詞',
+        noun: '名詞',
+        naAdj: '形容動詞',
+        common: '常用',
+        mine: '画像つきでAnkiへ',
+        minePdf: '画像つきでAnkiへ',
+        mined: 'Anki追加済み',
+        region: 'テキスト領域',
+        engineBy: 'chidoripop のエンジン',
+        statusManga: 'テキスト領域 4件 · 右から左へ',
+        statusPdf: '8行 · 縦書き · ふりがな除外',
+        engineLegend: 'エンジン',
+        ppName: 'PP-OCR · 漫画',
+        ppDesc: '漫画や装飾文字に強い',
+        meikiName: 'meikiocr',
+        meikiDesc: 'ゲームの文字で学習',
+        vocrName: 'VOCR',
+        vocrDesc: 'VNの台詞 · 横書きのみ',
+        oneName: 'OneOCR',
+        screenName: 'Screen AI',
+        notInstalled: '未インストール · owocr で導入',
+        optLegend: 'オプション',
+        optBoxes: '文字枠を表示',
+        optFuri: 'ふりがなを除外',
+        optGpu: 'GPU高速化（DirectML）',
+        wholeBook: '本全体',
+        mangaDone: '全186ページ読み取り済み · 本文を検索できます',
+        pdfLine: (n) => 'テキストレイヤーを追加中 · 212ページ中' + n + 'ページ',
+        pause: '一時停止',
+        resume: '再開',
+        recognized: '認識したテキスト',
+        autoManga: '文字は自動で認識済み',
+        autoPdf: (n) => 'スキャンを検索できるように変換中 · 212ページ中' + n + 'ページ'
+      }
+    };
+  }
+  renderVals() {
+    const s = this.state;
+    const lang = s.lang || this.props.lang || 'en';
+    const all = this.strings();
+    const t = all[lang] || all.en;
+    const on = 'linear-gradient(180deg, #f2fbff 0%, #c9ecfd 48%, #94d7f7 52%, #bfe9fc 100%)';
+    const manga = s.tab === 'manga';
+    const texts = { cap: '春、丘の上。', a: '今日も、空に手紙を出そう。', b: '宛先は……', d: '雲の上まで、届くといいな。' };
+    const defs = [
+      { key: 'cap', x: 24, y: 24, w: 44, h: 100, px: 76, py: 30 },
+      { key: 'a', x: 324, y: 52, w: 80, h: 92, px: 24, py: 150 },
+      { key: 'b', x: 360, y: 274, w: 58, h: 64, px: 30, py: 236 },
+      { key: 'd', x: 330, y: 476, w: 80, h: 104, px: 20, py: 300 }
+    ];
+    const regions = defs.map((d, i) => {
+      const sel = s.region === d.key;
+      return {
+        key: d.key, x: d.x, y: d.y, w: d.w, h: d.h,
+        label: t.region + ' ' + (i + 1) + ': ' + texts[d.key],
+        pressed: sel ? 'true' : 'false',
+        bg: sel ? 'rgba(120,205,255,0.22)' : 'transparent',
+        border: sel ? '2px solid #1a8fd6' : (s.boxes ? '1.5px dashed rgba(10,132,214,0.75)' : '1px solid transparent'),
+        shadow: sel ? '0 0 0 3px rgba(255,255,255,0.8), 0 0 16px rgba(30,150,225,0.55)' : 'none',
+        pick: () => this.setState({ region: d.key })
+      };
+    });
+    const cur = defs.find((d) => d.key === s.region);
+    const engineDefs = [
+      { key: 'pp', name: t.ppName, desc: t.ppDesc, disabled: false },
+      { key: 'meiki', name: t.meikiName, desc: t.meikiDesc, disabled: false },
+      { key: 'vocr', name: t.vocrName, desc: t.vocrDesc, disabled: false },
+      { key: 'one', name: t.oneName, desc: t.notInstalled, disabled: true },
+      { key: 'screen', name: t.screenName, desc: t.notInstalled, disabled: true }
+    ];
+    const engines = engineDefs.map((e) => {
+      const sel = s.engine === e.key;
+      return {
+        key: e.key, name: e.name, desc: e.desc, disabled: e.disabled, checked: sel,
+        bg: sel ? on : (e.disabled ? 'rgba(235,242,247,0.7)' : 'rgba(255,255,255,0.6)'),
+        border: sel ? '#4ea7d8' : 'rgba(170,205,228,0.9)',
+        pick: () => { if (!e.disabled) this.setState({ engine: e.key }); }
+      };
+    });
+    const total = manga ? 186 : 212;
+    const pageNow = manga ? s.page : s.pdfPage;
+    const thumbs = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => {
+      const curr = n === pageNow;
+      return {
+        n: n,
+        label: t.pageN(n),
+        current: curr ? 'page' : 'false',
+        bg: curr ? on : 'rgba(255,255,255,0.5)',
+        border: curr ? '#4ea7d8' : 'transparent',
+        paper: manga ? '#ffffff' : '#efe5cb',
+        ink: manga ? '#222222' : 'rgba(60,40,20,0.35)',
+        pick: () => this.setState(manga ? { page: n } : { pdfPage: n })
+      };
+    });
+    const isMined = !!s.mined[manga ? s.region : 'muteppo'];
+    const ocrPct = manga ? 100 : Math.round((s.ocrPages / 212) * 100);
+    const shift = (d) => () => {
+      if (manga) this.setState({ page: Math.max(1, Math.min(186, s.page + d)) });
+      else this.setState({ pdfPage: Math.max(1, Math.min(212, s.pdfPage + d)) });
+    };
+    return {
+      t: t,
+      langCode: lang,
+      enPressed: lang === 'en' ? 'true' : 'false',
+      jaPressed: lang === 'ja' ? 'true' : 'false',
+      enBg: lang === 'en' ? on : 'transparent',
+      jaBg: lang === 'ja' ? on : 'transparent',
+      enBorder: lang === 'en' ? '#4ea7d8' : 'transparent',
+      jaBorder: lang === 'ja' ? '#4ea7d8' : 'transparent',
+      setEn: () => this.setState({ lang: 'en' }),
+      setJa: () => this.setState({ lang: 'ja' }),
+      isManga: manga,
+      isPdf: !manga,
+      autoStatus: manga ? t.autoManga : t.autoPdf(s.ocrPages),
+      bookTitle: manga ? '空色ポスト 1' : '坊っちゃん',
+      bookSub: manga ? t.mangaSub : t.pdfSub,
+      mPressed: manga ? 'true' : 'false',
+      pPressed: manga ? 'false' : 'true',
+      mBg: manga ? on : 'transparent',
+      pBg: manga ? 'transparent' : on,
+      mBorder: manga ? '#4ea7d8' : 'transparent',
+      pBorder: manga ? 'transparent' : '#4ea7d8',
+      showManga: () => this.setState({ tab: 'manga' }),
+      showPdf: () => this.setState({ tab: 'pdf' }),
+      pageLabel: t.pageOf(pageNow, total),
+      pageFwd: shift(1),
+      pageBack: shift(-1),
+      boxClass: s.boxes ? 'boxes' : '',
+      regions: regions,
+      mPop: manga && !!cur,
+      popX: cur ? cur.px : 0,
+      popY: cur ? cur.py : 0,
+      rA: s.region === 'a',
+      rB: s.region === 'b',
+      rD: s.region === 'd',
+      rCap: s.region === 'cap',
+      closePop: () => this.setState({ region: null }),
+      pdfPop: !manga && s.pdfWord,
+      pdfOpen: s.pdfWord ? 'true' : 'false',
+      mutBg: s.pdfWord ? 'rgba(120,205,255,0.35)' : 'transparent',
+      mutShadow: s.pdfWord ? '0 0 0 2px rgba(26,143,214,0.9), 0 0 12px rgba(30,150,225,0.5)' : 'none',
+      lookMuteppo: () => this.setState({ pdfWord: !s.pdfWord }),
+      closePdfPop: () => this.setState({ pdfWord: false }),
+      mine: () => {
+        const k = manga ? s.region : 'muteppo';
+        if (!k) return;
+        const m = Object.assign({}, s.mined);
+        if (m[k]) delete m[k]; else m[k] = true;
+        this.setState({ mined: m });
+      },
+      mineLabel: isMined ? t.mined : (manga ? t.mine : t.minePdf),
+      mineIcon: isMined ? 'm5 12.5 4.5 4.5L19 7.5' : 'M12 5v14M5 12h14',
+      mineBg: isMined ? 'linear-gradient(180deg, #ffffff 0%, #eef5fa 48%, #dbe7f0 52%, #eaf3f9 100%)' : 'linear-gradient(180deg, #f6ffe6 0%, #d3f5a4 48%, #a3e05a 52%, #c5f084 100%)',
+      thumbs: thumbs,
+      engines: engines,
+      statusLine: manga ? t.statusManga : t.statusPdf,
+      boxes: s.boxes,
+      furi: s.furi,
+      gpu: s.gpu,
+      toggleBoxes: () => this.setState({ boxes: !s.boxes }),
+      toggleFuri: () => this.setState({ furi: !s.furi }),
+      toggleGpu: () => this.setState({ gpu: !s.gpu }),
+      bookLine: manga ? t.mangaDone : t.pdfLine(s.ocrPages),
+      ocrPct: ocrPct,
+      pauseLabel: s.paused ? t.resume : t.pause,
+      togglePause: () => this.setState({ paused: !s.paused }),
+      recognized: manga ? (s.region ? texts[s.region] : texts.a) : (s.furi ? '親譲りの無鉄砲で小供の時から損ばかりしている。小学校に居る時分学校の二階から飛び降りて一週間ほど腰を抜かした事がある。' : '親譲おやゆずりの無鉄砲むてっぽうで小供こどもの時から損ばかりしている。小学校に居る時分学校の二階から飛び降りて一週間ほど腰を抜かした事がある。')
+    };
+  }
+}
+</script>
+</body>
+</html>
