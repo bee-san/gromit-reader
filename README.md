@@ -38,10 +38,12 @@ Screenshots are of public-domain books from [Aozora Bunko](https://www.aozora.gr
   - Auto-advance at your reading speed.
 - **Manga and PDFs.**
   - **Mokuro'd manga:** a CBZ with its `.mokuro` beside it, or mokuro's own output (a `.mokuro` file and its folder of pages).
-  - **The [mokuro.moe](https://mokuro.moe/catalog/) catalog:** browse over a thousand series by genre, rating or wordiness, and add volumes to the library in one click.
+  - **Two-page spreads**, as a printed volume lies open: right to left, the cover and wide (already two-page) scans on their own, with a button to shift the pairs by a page for volumes whose scans don't line up. One page at a time is a click away, and F11 reads full screen.
+  - **The [mokuro.moe](https://mokuro.moe/catalog/) catalog:** browse over a thousand series by genre, rating or wordiness, and add volumes to the library in one click. The catalog, each series and the covers are kept on disk, so it opens at once and refreshes behind the grid.
   - **OCR for everything else:** [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga), a 23 MB detector and recognizer fine-tuned on manga. It runs on your PC, about a page every 0.1 s, and is downloaded from Hugging Face the first time a page needs it.
   - Scanned PDFs are read in the background.
   - The text is an invisible layer, so Hachidori works on the page. "Attach page to card" adds the page to your last Anki card.
+  - Music from the same folder as VN mode, from a button in the toolbar.
 - **Claude explanations.**
   - Explain a line's grammar, or the scene so far.
   - They run through the Claude Code install on your PC, and only ever see what you've already read.
@@ -94,6 +96,7 @@ To open a book straight away, pass it on the command line: `gromit-reader book.e
 - `reading-log.sqlite`: one row per page read, which Tidepool can absorb.
 - `ppocr-manga\v0.3\`: the OCR model, downloaded from Hugging Face and checked against pinned SHA-256s.
 - `mokuro.moe\`: volumes added from the catalog, each a `.cbz` with its `.mokuro`.
+- `cache\mokuro.moe\`: the catalog, series and covers as last fetched (safe to delete).
 
 ### Working on the UI without Windows
 

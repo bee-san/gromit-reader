@@ -47,6 +47,8 @@ export interface OpenedBook {
   pages: string[];
   /** Comics: a .mokuro file supplies each page's text. */
   hasMokuro: boolean;
+  /** Comics: each page's [width, height] in pixels ([0, 0] where unknown), for pairing pages into spreads. */
+  pageSizes: [number, number][];
 }
 
 export interface ImportOutcome {
@@ -207,6 +209,14 @@ export interface MoeVolume {
   bookId: string | null;
 }
 
+/** A series' volumes, and when Gromit last fetched them (Unix ms). */
+export interface MoeSeriesDetail {
+  name: string;
+  cover: string | null;
+  volumes: MoeVolume[];
+  fetchedAt: number;
+}
+
 /** A volume being added from mokuro.moe. */
 export interface MoeJob {
   series: string;
@@ -219,8 +229,8 @@ export interface MoeJob {
   bookId: string | null;
 }
 
-/** A cover from mokuro.moe's catalog (a small JPEG/WebP). */
-export const moeCover = (path: string) => `https://mokuro.moe/catalog/api/cover?path=${encodeURIComponent(path)}`;
+/** A cover from mokuro.moe's catalog (a small JPEG/WebP), through Gromit's cover cache. */
+export const moeCover = (path: string) => bookUrl("_moe", `cover/${path}`);
 
 /** The OCR model: here (available) or not yet, and its download. */
 export interface OcrStatus extends Availability {
@@ -345,8 +355,10 @@ export const api = {
   comicText: (id: string, page: number, ahead = false) => call<TextPage | null>("comic_text", { id, page, ahead }),
   ocrImage: (id: string, page: number, image: string) => call<TextPage>("ocr_image", { id, page, image }),
   ocrStatus: () => call<OcrStatus>("ocr_status"),
-  moeLibrary: (refresh = false) => call<MoeSeries[]>("moe_library", { refresh }),
-  moeSeries: (name: string) => call<{ name: string; cover: string | null; volumes: MoeVolume[] }>("moe_series", { name }),
+  /** The catalog as last fetched, however old (the page refreshes it when stale), or fetched now with `refresh`. */
+  moeLibrary: (refresh = false) => call<{ series: MoeSeries[]; fetchedAt: number }>("moe_library", { refresh }),
+  /** Likewise for one series. */
+  moeSeries: (name: string, refresh = false) => call<MoeSeriesDetail>("moe_series", { name, refresh }),
   /** Queues a volume's download; it joins the library, as `title`, when it's done. */
   moeDownload: (series: string, volume: string, title: string) => call<MoeJob[]>("moe_download", { series, volume, title }),
   moeJobs: () => call<MoeJob[]>("moe_jobs"),

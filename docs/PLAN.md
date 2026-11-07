@@ -64,7 +64,7 @@ Every designed screen, in English and Japanese:
 - **Library:** continue reading, today's minutes against the goal, resurfaced highlights, shelves, import by dialog or drag and drop, mark finished, remove. Books opened from Explorer, or on the command line, go to the running app from any screen.
 - **Reader:** CSS multi-column pagination in both directions; places kept as character offsets; toolbar, running head, seek bar with time left; session card; notes, bookmarks and four-colour highlights with an editable note on each; select to highlight, note or explain; full screen with the settings & stats drawer; illustrations on pages of their own.
 - **VN mode:** sentences one at a time with furigana and a backlog; backgrounds from the book's own pictures in story order, a photo folder, or the cover; music; auto-advance at your speed; Claude's line and scene cards; "attach scene to card".
-- **Manga and PDF:** right-to-left reading, thumbnails, the invisible text layer, read-ahead OCR, background OCR of scanned PDFs, "attach page to card".
+- **Manga and PDF:** right-to-left reading, two-page spreads (cover and wide pages alone, a per-book shift; comics' page sizes come from the image headers, so wide pages are known before they load), full screen, thumbnails, the invisible text layer, read-ahead OCR, background OCR of scanned PDFs, "attach page to card".
 - **Mokuro catalog** (`/mokuro`): mokuro.moe's series with covers, search, genre chips and four sorts; a series' volumes, added one at a time or all at once, with progress, under their Japanese titles.
 - **Highlights:** all or by book, colour filter, recolour, delete, Markdown export.
 - **Insights:** today, streak, week, best day, speed; the 26-week calendar; reading by book; devices; the last book finished.
@@ -75,7 +75,7 @@ The backend (`src-tauri/src/`):
 - `epub.rs`: metadata, spine, cover, table of contents (nav, then NCX), spine sizes, pictures in reading order, KOReader's partial-MD5 ID.
 - `comic.rs`: CBZ pages in natural order, ComicInfo.xml, `.mokuro` text, and `.mokuro` folder volumes (pages read only from the volume's own folder).
 - `ppocr.rs`: the OCR pipeline, as the model's own example does it: OpenCV-style bilinear resizing in BGR, DB post-processing with findContours-equivalent outline tracing and unclipping, CTC greedy decoding, character boxes from CTC frame positions, and manga reading order (bubbles right to left in bands down the page, columns right to left).
-- `moe.rs`: the catalog API and volume downloads (the `.mokuro` checked against the manifest's SHA-256), one at a time.
+- `moe.rs`: the catalog API and volume downloads (the `.mokuro` checked against the manifest's SHA-256), one at a time. The catalog and series are kept on disk and shown at once, then refreshed by the page when stale (an hour, ten minutes); covers are kept 30 days and served through `book://` (`_moe/cover/…`), at most six downloading at once.
 - `db.rs`: migrations by `PRAGMA user_version`; books, notes, settings, device positions and the OCR cache in `library.sqlite`; `pages_read` in `reading-log.sqlite`, counted as GSM and Tidepool count characters.
 - `tz.rs`: local days by the offset each moment had, from the offsets the frontend measures (daylight saving included).
 - `sync.rs`: KOReader progress and CrossPoint insights, batched as Matcha batches them.

@@ -233,6 +233,30 @@ async fn open_hachidori_settings(app: AppHandle, state: State<'_, HachidoriState
     Ok(())
 }
 
+/// Answers a `book://` request: a file from inside a book (see Backend::serve_range).
+fn serve_book(backend: &Backend, path: &str, range: Option<&str>) -> http::Response<Vec<u8>> {
+    let response = http::Response::builder()
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges");
+    let built = match backend.serve_range(path, range) {
+        Ok(served) => {
+            let response = response.header(http::header::CONTENT_TYPE, served.mime).header("Accept-Ranges", "bytes");
+            match served.range {
+                Some((start, end, total)) => response
+                    .status(http::StatusCode::PARTIAL_CONTENT)
+                    .header("Content-Range", format!("bytes {start}-{end}/{total}"))
+                    .body(served.bytes),
+                None => response.body(served.bytes),
+            }
+        }
+        Err(e) => response
+            .status(http::StatusCode::NOT_FOUND)
+            .header(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(format!("{e:#}").into_bytes()),
+    };
+    built.expect("valid response")
+}
+
 /// The books among command-line arguments.
 fn launch_files(args: impl Iterator<Item = String>) -> Vec<String> {
     args.filter(|a| backend::format_of(Path::new(a)).is_some() && Path::new(a).is_file())
@@ -257,29 +281,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .register_uri_scheme_protocol("book", |ctx, request| {
-            let response = http::Response::builder()
-                .header("Access-Control-Allow-Origin", "*")
-                .header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges");
-            let backend = ctx.app_handle().state::<Arc<Backend>>();
-            let range = request.headers().get(http::header::RANGE).and_then(|v| v.to_str().ok());
-            let built = match backend.serve_range(request.uri().path(), range) {
-                Ok(served) => {
-                    let response = response.header(http::header::CONTENT_TYPE, served.mime).header("Accept-Ranges", "bytes");
-                    match served.range {
-                        Some((start, end, total)) => response
-                            .status(http::StatusCode::PARTIAL_CONTENT)
-                            .header("Content-Range", format!("bytes {start}-{end}/{total}"))
-                            .body(served.bytes),
-                        None => response.body(served.bytes),
-                    }
-                }
-                Err(e) => response
-                    .status(http::StatusCode::NOT_FOUND)
-                    .header(http::header::CONTENT_TYPE, "text/plain; charset=utf-8")
-                    .body(format!("{e:#}").into_bytes()),
-            };
-            built.expect("valid response")
+        // Answered off the main thread: a page image is read from a zip, and a
+        // catalog cover may come from mokuro.moe, and neither should hold up the window.
+        .register_asynchronous_uri_scheme_protocol("book", |ctx, request, responder| {
+            let backend = ctx.app_handle().state::<Arc<Backend>>().inner().clone();
+            let path = request.uri().path().to_string();
+            let range = request.headers().get(http::header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_string);
+            tauri::async_runtime::spawn_blocking(move || responder.respond(serve_book(&backend, &path, range.as_deref())));
         })
         .setup(|app| {
             // GROMIT_DATA_DIR points the app at another data folder, for

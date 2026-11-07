@@ -44,6 +44,9 @@
     volume: "M4 9.5h3.5L12 6v12l-4.5-3.5H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11",
     "volume-off": "M4 9.5h3.5L12 6v12l-4.5-3.5H4zM16 9.5l5 5M21 9.5l-5 5",
     cloud: "M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.5 1.5A3.3 3.3 0 0 0 7 18z",
+    page: "M7 4h10v16H7z",
+    spread: "M3 5h8.5v14H3zM12.5 5H21v14h-8.5z",
+    shift: "M4 8.5h14M14.5 5l3.5 3.5-3.5 3.5M20 15.5H6M9.5 12 6 15.5 9.5 19",
   };
   export type IconName = keyof typeof PATHS;
 </script>

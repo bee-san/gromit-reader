@@ -15,6 +15,10 @@ const DEFAULTS = {
   "anki.pictureField": "Picture",
   /** OCR scanned PDFs (no text layer) in the background when they're added. */
   "ocr.pdfOnImport": true,
+  /** Manga and PDFs show two pages side by side, as a printed volume lies open. */
+  "manga.spread": true,
+  /** Books whose two-page spreads are paired one page later (see spreadsOf). */
+  "manga.shifted": [] as string[],
   "claude.line": true,
   "claude.scene": true,
   /** Empty: Claude Code's default model. */

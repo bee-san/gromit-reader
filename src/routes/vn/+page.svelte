@@ -12,6 +12,7 @@
   import { setDocumentTitle } from "$lib/ui.svelte";
   import { bookProgress, chapterTitle } from "$lib/reader/book";
   import { splitSentences, sentenceFragment, type Sentence } from "$lib/vn/sentences";
+  import { Music, hash } from "$lib/music.svelte";
   import Icon from "$lib/Icon.svelte";
 
   const t = strings({
@@ -119,17 +120,12 @@
 
   let chapterDom = $state<HTMLDivElement>();
   let line = $state<HTMLSpanElement>();
-  let audio = $state<HTMLAudioElement>();
 
   // Backgrounds: photos rotate every N lines; the book's own pictures follow the story.
   let pictures = $state<string[]>([]);
   let storyPictures = $state<{ url: string; chapter: number }[]>([]);
   let shift = $state(0);
-  // Music
-  let tracks = $state<string[]>([]);
-  let track = $state(0);
-  let playing = $state(false);
-  let volume = $state(60);
+  const music = new Music();
 
   type Card = { phase: "loading" } | { phase: "error"; error: string } | { phase: "done"; points: { term: string; text: string }[]; scene: string; raw: string };
   let explainOpen = $state(false);
@@ -161,12 +157,6 @@
   });
   const explainAllowed = $derived(settings["claude.line"] || settings["claude.scene"]);
 
-  function hash(text: string): number {
-    let h = 0;
-    for (const ch of text) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    return h;
-  }
-
   /** Background pictures from the source chosen in Settings, falling back to the book's own, then its cover. */
   async function loadPictures() {
     if (!opened) return;
@@ -187,39 +177,6 @@
       default:
         storyPictures = story;
         pictures = story.length ? [] : fromFolder.length ? fromFolder : cover;
-    }
-  }
-
-  async function loadMusic() {
-    const folder = settings["vn.musicFolder"];
-    tracks = folder ? await api.listFolder(folder, "audio").catch(() => []) : [];
-    if (!opened || !tracks.length) return;
-    const saved = (await api.getSettings().catch(() => ({}) as Record<string, unknown>))[`vn.track.${opened.book.id}`];
-    track = typeof saved === "number" && saved < tracks.length ? saved : hash(opened.book.id) % tracks.length;
-    await tick();
-    if (audio) {
-      audio.volume = volume / 100;
-      audio.play().then(() => (playing = true)).catch(() => (playing = false));
-    }
-  }
-
-  function trackName(path: string): string {
-    return (path.split(/[\\/]/).pop() ?? path).replace(/\.[^.]+$/, "");
-  }
-
-  function setTrack(n: number) {
-    if (!tracks.length || !opened) return;
-    track = (n + tracks.length) % tracks.length;
-    api.setSetting(`vn.track.${opened.book.id}`, track).catch(() => {});
-    tick().then(() => audio?.play().then(() => (playing = true)).catch(() => {}));
-  }
-
-  function togglePlay() {
-    if (!audio) return;
-    if (audio.paused) audio.play().then(() => (playing = true)).catch(() => {});
-    else {
-      audio.pause();
-      playing = false;
     }
   }
 
@@ -507,7 +464,7 @@
         setDocumentTitle(opened.book.title);
         await tick();
         loadPictures();
-        loadMusic();
+        music.load(opened.book.id);
         const b = opened.book;
         let n = Math.min(Math.max(0, b.chapter), opened.spine.length - 1);
         let ok = await openChapter(n, b.chapterChar ?? 0);
@@ -523,7 +480,7 @@
       disposed = true;
       clearTimeout(autoTimer);
       flushLog();
-      audio?.pause();
+      music.dispose();
       setDocumentTitle("");
     };
   });
@@ -576,24 +533,23 @@
         <section class="music" aria-label={t.s.music}>
           <span class="art"><Icon name="cloud" size={28} stroke="#a9e2ff" /></span>
           <span class="mtext">
-            <b>{tracks.length ? trackName(tracks[track]) : t.s.noMusic}</b>
+            <b>{music.tracks.length ? music.name : t.s.noMusic}</b>
             <small>
-              {#if tracks.length}
-                <span class="eq" class:playing aria-hidden="true"><i></i><i></i><i></i><i></i></span>{t.s.musicSub}
+              {#if music.tracks.length}
+                <span class="eq" class:playing={music.playing} aria-hidden="true"><i></i><i></i><i></i><i></i></span>{t.s.musicSub}
               {:else}{t.s.noMusicSub}{/if}
             </small>
           </span>
-          {#if tracks.length}
+          {#if music.tracks.length}
             <span class="mctl">
-              <button type="button" class="round" aria-label={t.s.prevTrack} title={t.s.prevTrack} onclick={() => setTrack(track - 1)}><Icon name="prev" size={16} /></button>
-              <button type="button" class="playorb" aria-label={playing ? t.s.pause : t.s.play} title={playing ? t.s.pause : t.s.play} onclick={togglePlay}>
-                <Icon name={playing ? "pause" : "play"} size={18} fill={playing ? "none" : "currentColor"} />
+              <button type="button" class="round" aria-label={t.s.prevTrack} title={t.s.prevTrack} onclick={() => music.setTrack(music.track - 1)}><Icon name="prev" size={16} /></button>
+              <button type="button" class="playorb" aria-label={music.playing ? t.s.pause : t.s.play} title={music.playing ? t.s.pause : t.s.play} onclick={() => music.toggle()}>
+                <Icon name={music.playing ? "pause" : "play"} size={18} fill={music.playing ? "none" : "currentColor"} />
               </button>
-              <button type="button" class="round" aria-label={t.s.nextTrack} title={t.s.nextTrack} onclick={() => setTrack(track + 1)}><Icon name="next" size={16} /></button>
+              <button type="button" class="round" aria-label={t.s.nextTrack} title={t.s.nextTrack} onclick={() => music.setTrack(music.track + 1)}><Icon name="next" size={16} /></button>
               <Icon name="volume" size={16} />
-              <input type="range" min="0" max="100" aria-label={t.s.volume} bind:value={volume} oninput={() => audio && (audio.volume = volume / 100)} />
+              <input type="range" min="0" max="100" aria-label={t.s.volume} bind:value={music.volume} />
             </span>
-            <audio bind:this={audio} src={localUrl(tracks[track])} loop onplay={() => (playing = true)} onpause={() => (playing = false)}></audio>
           {/if}
         </section>
       </div>

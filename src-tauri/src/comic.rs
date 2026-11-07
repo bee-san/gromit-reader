@@ -275,6 +275,40 @@ pub fn read_mokuro(path: &Path) -> Result<Vec<TextPage>> {
         .collect())
 }
 
+/// Each page's size in pixels, [width, height], from the start of its image
+/// file only; [0, 0] where it can't be read. The manga reader pairs pages into
+/// two-page spreads with these, keeping wide (already two-page) scans alone.
+pub fn page_sizes(path: &Path, pages: &[String]) -> Vec<[u32; 2]> {
+    if is_mokuro(path) {
+        let dir = path.parent().unwrap_or(Path::new("."));
+        return pages.iter().map(|p| File::open(dir.join(p)).map(image_size).unwrap_or([0, 0])).collect();
+    }
+    let Ok(mut archive) = open(path) else { return vec![[0, 0]; pages.len()] };
+    pages.iter().map(|p| archive.by_name(p).map(image_size).unwrap_or([0, 0])).collect()
+}
+
+/// An image's [width, height], read from as little of it as will do: the
+/// header is usually in the first few KB, but a JPEG's can follow a big EXIF block.
+fn image_size(mut reader: impl Read) -> [u32; 2] {
+    let mut head = Vec::new();
+    for limit in [64 * 1024u64, 1024 * 1024, 64 * 1024 * 1024] {
+        let want = limit - head.len() as u64;
+        let Ok(got) = (&mut reader).take(want).read_to_end(&mut head) else { break };
+        let size = image::ImageReader::new(std::io::Cursor::new(&head))
+            .with_guessed_format()
+            .ok()
+            .and_then(|r| r.into_dimensions().ok());
+        if let Some((w, h)) = size {
+            return [w, h];
+        }
+        // The whole file is read: no more header to find.
+        if (got as u64) < want {
+            break;
+        }
+    }
+    [0, 0]
+}
+
 /// The axis-aligned box around a quadrilateral.
 pub fn bounding(quad: &[[f32; 2]]) -> [f32; 4] {
     let xs = quad.iter().map(|p| p[0]);
@@ -307,6 +341,35 @@ mod tests {
         assert!(mokuro_page(&mokuro, "pages/../../secret.txt").is_err());
         assert_eq!(mokuro_path(&mokuro).as_deref(), Some(mokuro.as_path()));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn encoded(w: u32, h: u32, format: image::ImageFormat) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(w, h).write_to(&mut out, format).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn reads_page_sizes_from_headers() {
+        assert_eq!(image_size(&encoded(1200, 1700, image::ImageFormat::Png)[..]), [1200, 1700]);
+        // A wide scan (two pages in one image), as JPEG.
+        assert_eq!(image_size(&encoded(2400, 1700, image::ImageFormat::Jpeg)[..]), [2400, 1700]);
+        assert_eq!(image_size(&b"not an image"[..]), [0, 0]);
+
+        let dir = std::env::temp_dir().join(format!("gromit-page-sizes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cbz = dir.join("v01.cbz");
+        let mut zip = zip::ZipWriter::new(File::create(&cbz).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, bytes) in [("001.png", encoded(30, 40, image::ImageFormat::Png)), ("002.jpg", encoded(80, 40, image::ImageFormat::Jpeg))] {
+            zip.start_file(name, options).unwrap();
+            std::io::Write::write_all(&mut zip, &bytes).unwrap();
+        }
+        zip.finish().unwrap();
+        let pages = page_names(&cbz).unwrap();
+        assert_eq!(page_sizes(&cbz, &pages), [[30, 40], [80, 40]]);
+        assert_eq!(page_sizes(&dir.join("missing.cbz"), &pages), [[0, 0], [0, 0]]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

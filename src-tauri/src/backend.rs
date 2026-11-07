@@ -26,6 +26,10 @@ pub const OWN_PREFIX: &str = "_gromit/";
 /// The book ID under which files from Settings' folders are served: `_local/<full path>`.
 pub const LOCAL_ID: &str = "_local";
 
+/// The book ID under which mokuro.moe's covers are served, from Gromit's
+/// cache: `_moe/cover/<the catalog's cover path>`.
+pub const MOE_ID: &str = "_moe";
+
 /// Pictures (kind "image") or music ("audio") in a folder and its subfolders, sorted by path.
 pub fn list_folder(dir: &Path, kind: &str) -> Vec<String> {
     let extensions: &[&str] = if kind == "audio" {
@@ -62,12 +66,16 @@ pub struct Backend {
     archives: Mutex<HashMap<String, epub::Archive>>,
     /// Parsed .mokuro files, keyed by book ID.
     mokuro: Mutex<HashMap<String, Vec<TextPage>>>,
+    /// Comics' page sizes, keyed by book ID (read from the images once per run).
+    page_sizes: Mutex<HashMap<String, Vec<[u32; 2]>>>,
     /// The manga OCR model once loaded, or why it couldn't be and when that was (it's tried again a minute on).
     ocr: Mutex<Option<std::result::Result<ppocr::MangaOcr, (String, std::time::Instant)>>>,
     /// Downloading the OCR model from Hugging Face, the first time a page needs it.
     ocr_download: Arc<Mutex<OcrDownload>>,
-    /// mokuro.moe's series list, and when it was fetched.
-    moe_library: Mutex<Option<(std::time::Instant, Value)>>,
+    /// mokuro.moe's series list and when it was fetched (Unix ms), once read from the site or the disk cache.
+    moe_library: Mutex<Option<(i64, Value)>>,
+    /// Series' volume lists by name, likewise.
+    moe_series: Mutex<HashMap<String, (i64, Value)>>,
     /// Volumes being added from mokuro.moe, in order; one downloads at a time.
     moe_queue: Arc<Mutex<moe::Queue>>,
     /// Books named on the command line ("Open with Gromit Reader"), until the library takes them.
@@ -116,6 +124,8 @@ struct OpenedBook {
     pages: Vec<String>,
     /// Comics: whether a .mokuro file supplies the text.
     has_mokuro: bool,
+    /// Comics: each page's [width, height] in pixels, [0, 0] where unknown.
+    page_sizes: Vec<[u32; 2]>,
 }
 
 /// The format of a file, from its extension.
@@ -165,9 +175,11 @@ impl Backend {
             data_dir,
             archives: Mutex::new(HashMap::new()),
             mokuro: Mutex::new(HashMap::new()),
+            page_sizes: Mutex::new(HashMap::new()),
             ocr: Mutex::new(None),
             ocr_download: Arc::new(Mutex::new(OcrDownload::default())),
             moe_library: Mutex::new(None),
+            moe_series: Mutex::new(HashMap::new()),
             moe_queue: Arc::new(Mutex::new(moe::Queue::default())),
             launch_files: Mutex::new(Vec::new()),
         })
@@ -200,6 +212,8 @@ impl Backend {
                 self.finish_moe_downloads();
                 to_value(self.db.books()?)
             }
+            // The catalog and its series come from the cache, however old, so they
+            // show at once; the page asks again with `refresh` when they're stale.
             "moe_library" => {
                 #[derive(Deserialize, Default)]
                 #[serde(default)]
@@ -207,21 +221,43 @@ impl Backend {
                     refresh: bool,
                 }
                 let A { refresh } = args(a).unwrap_or_default();
-                let mut cache = self.moe_library.lock().map_err(|_| anyhow!("busy"))?;
-                let fresh = cache.as_ref().is_some_and(|(at, _)| at.elapsed() < std::time::Duration::from_secs(600));
-                if refresh || !fresh {
-                    *cache = Some((std::time::Instant::now(), moe::library()?));
-                }
-                Ok(cache.as_ref().expect("set above").1.clone())
+                let cached = if refresh { None } else { self.moe_library_cached()? };
+                let (at, series) = match cached {
+                    Some(kept) => kept,
+                    None => {
+                        let at = crate::db::now_ms();
+                        let series = moe::library()?;
+                        if let Err(e) = moe::write_cached(&moe::library_cache(&self.moe_cache_dir()), at, &series) {
+                            eprintln!("keeping mokuro.moe's catalog: {e:#}");
+                        }
+                        *self.moe_library.lock().map_err(|_| anyhow!("busy"))? = Some((at, series.clone()));
+                        (at, series)
+                    }
+                };
+                Ok(json!({ "fetchedAt": at, "series": series }))
             }
             "moe_series" => {
                 #[derive(Deserialize)]
                 struct A {
                     name: String,
+                    #[serde(default)]
+                    refresh: bool,
                 }
-                let A { name } = args(a)?;
+                let A { name, refresh } = args(a)?;
                 self.finish_moe_downloads();
-                let mut series = moe::series(&name)?;
+                let cached = if refresh { None } else { self.moe_series_cached(&name)? };
+                let (at, mut series) = match cached {
+                    Some(kept) => kept,
+                    None => {
+                        let at = crate::db::now_ms();
+                        let series = moe::series(&name)?;
+                        if let Err(e) = moe::write_cached(&moe::series_cache(&self.moe_cache_dir(), &name), at, &series) {
+                            eprintln!("keeping {name} from mokuro.moe: {e:#}");
+                        }
+                        self.moe_series.lock().map_err(|_| anyhow!("busy"))?.insert(name.clone(), (at, series.clone()));
+                        (at, series)
+                    }
+                };
                 // Which volumes are already in the library.
                 let books = self.db.books()?;
                 if let Some(volumes) = series.get_mut("volumes").and_then(Value::as_array_mut) {
@@ -231,6 +267,9 @@ impl Backend {
                         let book = books.iter().find(|b| b.path == path).map(|b| b.id.clone());
                         v["bookId"] = json!(book);
                     }
+                }
+                if let Some(fields) = series.as_object_mut() {
+                    fields.insert("fetchedAt".into(), json!(at));
                 }
                 Ok(series)
             }
@@ -631,6 +670,7 @@ impl Backend {
             toc: Vec::new(),
             pages: Vec::new(),
             has_mokuro: false,
+            page_sizes: Vec::new(),
         };
         match opened.book.format.as_str() {
             "epub" => {
@@ -642,6 +682,7 @@ impl Backend {
             "comic" => {
                 opened.pages = comic::page_names(path)?;
                 opened.has_mokuro = comic::mokuro_path(path).is_some();
+                opened.page_sizes = self.comic_page_sizes(id, path, &opened.pages)?;
                 if opened.book.pages != opened.pages.len() as i64 {
                     self.db.set_pages(id, opened.pages.len() as i64)?;
                     opened.book.pages = opened.pages.len() as i64;
@@ -686,6 +727,10 @@ impl Backend {
         if id == LOCAL_ID {
             return self.serve_local(inner);
         }
+        if id == MOE_ID {
+            let cover = inner.strip_prefix("cover/").ok_or_else(|| anyhow!("unknown file"))?;
+            return moe::cover(&self.moe_cache_dir(), cover);
+        }
         if let Some(own) = inner.strip_prefix(OWN_PREFIX) {
             let book = self.book(id)?;
             return match own {
@@ -729,6 +774,15 @@ impl Backend {
     }
 
     // ---- comics and OCR ------------------------------------------------------
+
+    fn comic_page_sizes(&self, id: &str, path: &Path, pages: &[String]) -> Result<Vec<[u32; 2]>> {
+        if let Some(sizes) = self.page_sizes.lock().map_err(|_| anyhow!("busy"))?.get(id).filter(|s| s.len() == pages.len()) {
+            return Ok(sizes.clone());
+        }
+        let sizes = comic::page_sizes(path, pages);
+        self.page_sizes.lock().map_err(|_| anyhow!("busy"))?.insert(id.to_string(), sizes.clone());
+        Ok(sizes)
+    }
 
     /// The text on a comic page: from its .mokuro file, from earlier OCR, or by OCR now.
     fn comic_text(&self, id: &str, page: i64, wait: bool) -> Result<Option<TextPage>> {
@@ -789,6 +843,31 @@ impl Backend {
 
     fn moe_dir(&self) -> PathBuf {
         self.data_dir.join("mokuro.moe")
+    }
+
+    /// The catalog, series and covers kept from mokuro.moe (apart from the volumes, which are books).
+    fn moe_cache_dir(&self) -> PathBuf {
+        self.data_dir.join("cache").join("mokuro.moe")
+    }
+
+    /// The catalog as last fetched: from memory, else from the disk cache.
+    fn moe_library_cached(&self) -> Result<Option<(i64, Value)>> {
+        let mut kept = self.moe_library.lock().map_err(|_| anyhow!("busy"))?;
+        if kept.is_none() {
+            *kept = moe::read_cached(&moe::library_cache(&self.moe_cache_dir()));
+        }
+        Ok(kept.clone())
+    }
+
+    /// A series as last fetched: from memory, else from the disk cache.
+    fn moe_series_cached(&self, name: &str) -> Result<Option<(i64, Value)>> {
+        let mut kept = self.moe_series.lock().map_err(|_| anyhow!("busy"))?;
+        if !kept.contains_key(name) {
+            if let Some(saved) = moe::read_cached(&moe::series_cache(&self.moe_cache_dir(), name)) {
+                kept.insert(name.to_string(), saved);
+            }
+        }
+        Ok(kept.get(name).cloned())
     }
 
     /// Whether a finished job's book is still in the library.

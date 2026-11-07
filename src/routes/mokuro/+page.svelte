@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { api, moeCover, type MoeJob, type MoeSeries, type MoeVolume } from "$lib/api";
+  import { api, moeCover, type MoeJob, type MoeSeries, type MoeSeriesDetail, type MoeVolume } from "$lib/api";
   import { count } from "$lib/format";
   import { strings } from "$lib/i18n.svelte";
   import { ui, setDocumentTitle } from "$lib/ui.svelte";
@@ -70,15 +70,19 @@
 
   type Sort = "title" | "newest" | "wordiest" | "rating";
   const PAGE = 60;
+  /** The catalog and a series show from Gromit's cache at once; older than this, they're fetched again behind it. */
+  const CATALOG_STALE = 60 * 60 * 1000;
+  const SERIES_STALE = 10 * 60 * 1000;
 
   let all = $state<MoeSeries[]>([]);
   let loaded = $state(false);
   let error = $state("");
+  let refreshing = $state(false);
   let sort = $state<Sort>("title");
   let genre = $state<string | null>(null);
   let shown = $state(PAGE);
   let jobs = $state<MoeJob[]>([]);
-  let current = $state<{ name: string; cover: string | null; volumes: MoeVolume[] } | null>(null);
+  let current = $state<MoeSeriesDetail | null>(null);
   let seriesError = $state("");
 
   const seriesName = $derived(page.url.searchParams.get("series"));
@@ -173,22 +177,32 @@
     current = null;
     seriesError = "";
     if (!name) return;
-    api
-      .moeSeries(name)
-      .then((s) => {
-        if (seriesName === name) current = s;
-      })
-      .catch((e) => (seriesError = String(e)));
+    const get = (refresh: boolean): Promise<void> =>
+      api.moeSeries(name, refresh).then((s) => {
+        if (seriesName !== name) return;
+        current = s;
+        if (!refresh && Date.now() - s.fetchedAt > SERIES_STALE) get(true).catch(() => {});
+      });
+    get(false).catch((e) => (seriesError = String(e)));
   });
 
-  async function load(refresh = false) {
-    error = "";
+  /**
+   * Shows the catalog as Gromit last kept it, then, if that's old, fetches it
+   * again behind the grid (`quiet`: a failure there leaves the grid be).
+   * `refresh` alone (the button) fetches it now.
+   */
+  async function load(refresh = false, quiet = false) {
+    refreshing = refresh;
     try {
-      all = await api.moeLibrary(refresh);
+      const got = await api.moeLibrary(refresh);
+      all = got.series;
+      error = "";
+      if (!refresh && Date.now() - got.fetchedAt > CATALOG_STALE) void load(true, true);
     } catch (e) {
-      error = String(e);
+      if (!all.length || !quiet) error = String(e);
     } finally {
       loaded = true;
+      if (refresh) refreshing = false;
     }
   }
 
@@ -283,7 +297,7 @@
             <button type="button" class="gel toggle" aria-pressed={sort === s} onclick={() => (sort = s)}>{t.s.sorts[s]}</button>
           {/each}
         </div>
-        <button type="button" class="icon-btn" aria-label={t.s.refresh} title={t.s.refresh} onclick={() => load(true)}><Icon name="sync" size={18} /></button>
+        <button type="button" class="icon-btn" class:spin={refreshing} aria-label={t.s.refresh} title={t.s.refresh} disabled={refreshing} onclick={() => load(true)}><Icon name="sync" size={18} /></button>
       </div>
       <p class="sub">{t.s.source}</p>
       {#if genres.length}
@@ -298,8 +312,11 @@
 
     {#if error}
       <section class="panel error" role="alert"><b>{t.s.offline}</b> · {error}</section>
-    {:else if !loaded}
+    {/if}
+    {#if !loaded}
       <section class="panel quiet">{t.s.loading}</section>
+    {:else if error && !all.length}
+      <!-- Nothing kept to show: the error says why. -->
     {:else if filtered.length === 0}
       <section class="panel empty">
         <h2>{t.s.none}</h2>
@@ -422,6 +439,14 @@
   }
   .more {
     align-self: center;
+  }
+  .spin :global(svg) {
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
   .head {
     display: flex;

@@ -5020,6 +5020,7 @@ dependencies = [
  "base64 0.23.1",
  "cookie_store",
  "der",
+ "flate2",
  "log",
  "native-tls",
  "percent-encoding",

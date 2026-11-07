@@ -3,15 +3,20 @@
 //! (its .cbz and .mokuro) into the data folder, where it reads like any other
 //! comic with a .mokuro beside it. The site's own catalog page uses these
 //! same endpoints: /catalog/api/library, /series and /manifest.
+//!
+//! The catalog (700 KB, a second or more to fetch) and each series are kept
+//! on disk, so the catalog opens at once and is refreshed behind it; covers
+//! are kept on disk too and served to the page through `book://`.
 
 use anyhow::{anyhow, Context, Result};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 pub const SITE: &str = "https://mokuro.moe";
 const USER_AGENT: &str = concat!("GromitReader/", env!("CARGO_PKG_VERSION"), " (personal manga reader)");
@@ -20,9 +25,15 @@ fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder().timeout_global(Some(timeout)).build().into()
 }
 
+/// One agent for the catalog's small requests, so they reuse connections.
+fn api_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| agent(Duration::from_secs(30)))
+}
+
 fn get_json(path: &str) -> Result<Value> {
     let url = format!("{SITE}{path}");
-    agent(Duration::from_secs(30))
+    api_agent()
         .get(&url)
         .header("User-Agent", USER_AGENT)
         .call()
@@ -48,6 +59,112 @@ pub fn library() -> Result<Value> {
 /// One series' volumes: name, cover, page count.
 pub fn series(name: &str) -> Result<Value> {
     get_json(&format!("/catalog/api/series?name={}", query(name)))
+}
+
+// ---- the cache -------------------------------------------------------------
+
+/// A short, file-safe name for a key (a series name, a cover path).
+pub fn cache_key(key: &str) -> String {
+    Sha256::digest(key.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Where the catalog itself is kept.
+pub fn library_cache(dir: &Path) -> PathBuf {
+    dir.join("library.json")
+}
+
+/// Where a series' volume list is kept.
+pub fn series_cache(dir: &Path, name: &str) -> PathBuf {
+    dir.join("series").join(format!("{}.json", cache_key(name)))
+}
+
+/// A response kept on disk, and when it was fetched (Unix ms).
+pub fn read_cached(path: &Path) -> Option<(i64, Value)> {
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let at = saved.get("fetchedAt")?.as_i64()?;
+    Some((at, saved.get_mut("value")?.take()))
+}
+
+/// Keeps a response on disk (written whole, then renamed, so a crash can't leave half of one).
+pub fn write_cached(path: &Path, at: i64, value: &Value) -> Result<()> {
+    std::fs::create_dir_all(path.parent().expect("a file in a folder"))?;
+    let part = path.with_extension("json.part");
+    std::fs::write(&part, serde_json::to_vec(&json!({ "fetchedAt": at, "value": value }))?)?;
+    std::fs::rename(&part, path)?;
+    Ok(())
+}
+
+/// Covers are kept this long before being fetched again (they rarely change).
+const COVER_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// At most this many covers download at once, however many the grid asks for.
+const COVER_DOWNLOADS: usize = 6;
+
+/// A catalog cover (a path from the catalog), from the cache in `dir` or
+/// else from mokuro.moe, with its type.
+pub fn cover(dir: &Path, path: &str) -> Result<(Vec<u8>, &'static str)> {
+    let file = dir.join("covers").join(cache_key(path));
+    let kept = std::fs::read(&file).ok();
+    let age = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok());
+    if let Some(bytes) = &kept {
+        if age.is_some_and(|a| a < COVER_MAX_AGE) {
+            return Ok((bytes.clone(), image_type(bytes)));
+        }
+    }
+    match fetch_cover(path) {
+        Ok(bytes) => {
+            std::fs::create_dir_all(file.parent().expect("a file in a folder"))?;
+            let part = file.with_extension("part");
+            if std::fs::write(&part, &bytes).is_ok() {
+                let _ = std::fs::rename(&part, &file);
+            }
+            let kind = image_type(&bytes);
+            Ok((bytes, kind))
+        }
+        // Offline: an old cover is better than none.
+        Err(e) => kept
+            .map(|b| {
+                let kind = image_type(&b);
+                (b, kind)
+            })
+            .ok_or(e),
+    }
+}
+
+fn fetch_cover(path: &str) -> Result<Vec<u8>> {
+    static SLOTS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+    let (busy, freed) = &SLOTS;
+    {
+        let mut n = busy.lock().map_err(|_| anyhow!("busy"))?;
+        while *n >= COVER_DOWNLOADS {
+            n = freed.wait(n).map_err(|_| anyhow!("busy"))?;
+        }
+        *n += 1;
+    }
+    let url = format!("{SITE}/catalog/api/cover?path={}", query(path));
+    let result = api_agent()
+        .get(&url)
+        .header("User-Agent", USER_AGENT)
+        .call()
+        .map_err(|e| anyhow!("couldn't get the cover: {e}"))
+        .and_then(|mut r| r.body_mut().with_config().limit(8 * 1024 * 1024).read_to_vec().map_err(|e| anyhow!("couldn't get the cover: {e}")));
+    if let Ok(mut n) = busy.lock() {
+        *n -= 1;
+    }
+    freed.notify_one();
+    result
+}
+
+/// An image's type, from its first bytes.
+fn image_type(bytes: &[u8]) -> &'static str {
+    match bytes {
+        [0xFF, 0xD8, ..] => "image/jpeg",
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+        [b'G', b'I', b'F', ..] => "image/gif",
+        [_, _, _, _, b'f', b't', b'y', b'p', b'a', b'v', b'i', b'f', ..] => "image/avif",
+        _ => "application/octet-stream",
+    }
 }
 
 #[derive(Deserialize)]
@@ -178,5 +295,26 @@ mod tests {
             volume_path(Path::new("/d"), "a/b", "v:1"),
             PathBuf::from("/d").join("a_b").join("v_1.cbz")
         );
+    }
+
+    #[test]
+    fn keeps_responses_on_disk() {
+        let dir = std::env::temp_dir().join(format!("gromit-moe-cache-{}", std::process::id()));
+        let file = series_cache(&dir, "Re:Zero / 01?");
+        assert!(read_cached(&file).is_none());
+        let value = json!({ "name": "Re:Zero / 01?", "volumes": [{ "name": "v1" }] });
+        write_cached(&file, 1_700_000_000_000, &value).unwrap();
+        assert_eq!(read_cached(&file), Some((1_700_000_000_000, value)));
+        // Different names never share a file, even when safe_name would merge them.
+        assert_ne!(series_cache(&dir, "a/b"), series_cache(&dir, "a_b"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn tells_image_types() {
+        assert_eq!(image_type(b"RIFF\x10\0\0\0WEBPVP8 "), "image/webp");
+        assert_eq!(image_type(&[0xFF, 0xD8, 0xFF, 0xE0]), "image/jpeg");
+        assert_eq!(image_type(b"\x89PNG\r\n"), "image/png");
+        assert_eq!(image_type(b"<html>"), "application/octet-stream");
     }
 }

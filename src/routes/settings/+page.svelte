@@ -67,6 +67,8 @@
       ocrGet: "Download now",
       ocrRetry: "Try again",
       pdfOnImport: "Read PDFs with no text layer when they're added",
+      spreads: "Show manga and PDFs two pages at a time",
+      spreadsSub: "Side by side, as a printed volume lies open, with the cover and wide pages on their own. The page-layout buttons in the reader switch it too",
       pdfOnImportSub: "Works through the pages in the background, so lookups are ready when you get there",
       // AI
       ai: "AI explanations",
@@ -119,7 +121,7 @@
       linesPerScene: "Lines before the background changes",
       linesPerSceneSub: "Holds each scene for a while, like a visual novel",
       photoFolder: "Photo folder",
-      musicFolder: "Music folder",
+      musicFolder: "Music folder · VN mode and manga",
       browse: "Browse",
       speed: "Auto-advance speed",
       cpm: (n: number) => `${n} chars/min`,
@@ -193,6 +195,8 @@
       ocrGet: "今すぐダウンロード",
       ocrRetry: "再試行",
       pdfOnImport: "文字のないPDFを追加時に読み取る",
+      spreads: "漫画とPDFを見開きで表示",
+      spreadsSub: "本を開いたときのように2ページ並べます。表紙と横長のページは単独で表示します。リーダーのページ表示ボタンでも切り替えられます",
       pdfOnImportSub: "バックグラウンドで読み取るので、そのページに着く頃には辞書を引けます",
       ai: "AI解説",
       claudeOk: "Claude Codeに接続済み",
@@ -241,7 +245,7 @@
       linesPerScene: "背景を切り替えるまでの行数",
       linesPerSceneSub: "ビジュアルノベルのように場面をしばらく保ちます",
       photoFolder: "写真フォルダー",
-      musicFolder: "音楽フォルダー",
+      musicFolder: "音楽フォルダー · VNモードと漫画",
       browse: "参照",
       speed: "自動送りの速さ",
       cpm: (n: number) => `毎分${n}字`,
@@ -467,6 +471,7 @@
           <Icon name="check" size={18} stroke="#2a8c10" />
           <span><b>{t.s.detected}</b><small>{t.s.detectedSub}</small></span>
         </div>
+        <Switch checked={settings["manga.spread"]} label={t.s.spreads} sub={t.s.spreadsSub} onchange={set("manga.spread")} />
         <label class="field">
           {t.s.goal}
           <input type="number" min="5" max="600" value={settings["insights.dailyGoalMin"]} onchange={(e) => setSetting("insights.dailyGoalMin", Math.max(5, Math.min(600, Number(e.currentTarget.value) || 60)))} />

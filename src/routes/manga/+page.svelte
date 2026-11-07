@@ -2,16 +2,19 @@
   import { onMount, tick } from "svelte";
   import { goto } from "$app/navigation";
   import { page as route } from "$app/state";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { api, bookUrl, type OcrStatus, type OpenedBook, type RemoteProgress, type TextPage } from "$lib/api";
   import { ensureOcrModel, downloadPercent } from "$lib/manga/ocrModel";
   import { ago, strings } from "$lib/i18n.svelte";
-  import { loadSettings, settings } from "$lib/settings.svelte";
+  import { loadSettings, settings, setSetting } from "$lib/settings.svelte";
   import { syncConfigured } from "$lib/status.svelte";
   import { rs } from "$lib/reader/strings";
   import { countChars, countWords } from "$lib/text";
-  import { setDocumentTitle } from "$lib/ui.svelte";
+  import { setDocumentTitle, ui } from "$lib/ui.svelte";
   import { openPdf, renderPage, pageText, canvasBase64, type PdfDocument } from "$lib/manga/pdf";
+  import { spreadsOf, isWide } from "$lib/manga/spreads";
   import TextLayer, { regionsOf } from "$lib/manga/TextLayer.svelte";
+  import { Music } from "$lib/music.svelte";
   import Icon from "$lib/Icon.svelte";
 
   const t = strings({
@@ -28,6 +31,7 @@
       downloading: (pct: number) => `Getting the OCR model · ${pct}%`,
       downloadFailed: "Couldn't get the OCR model",
       pageOf: (n: number, of: number) => `Page ${n} of ${of}`,
+      pagesOf: (a: number, b: number, of: number) => `Pages ${a}–${b} of ${of}`,
       next: "Next page",
       prev: "Previous page",
       pages: "Pages",
@@ -35,9 +39,23 @@
       region: (n: number, text: string) => `Text region ${n}: ${text}`,
       regions: (n: number) => (n === 1 ? "1 text region" : `${n} text regions`),
       attach: "Attach page to card",
-      attachHelp: "Adds this page to the card you last added to Anki",
+      attachHelp: "Adds this page (or the one you clicked text on) to the card you last added to Anki",
       attached: "Page added to your last card",
       loading: "Loading…",
+      layout: "Page layout",
+      onePage: "One page",
+      twoPages: "Two pages side by side, as in a printed volume",
+      shift: "Shift the pairs by a page",
+      shiftHelp: "Shift the pairs by a page, for when the two pages shown don't belong together",
+      fullScreen: "Full screen (F11)",
+      exitFullScreen: "Exit full screen (Esc)",
+      music: "Music",
+      musicSub: (n: number, of: number) => `Track ${n} of ${of} · loops while you read this book`,
+      prevTrack: "Previous track",
+      nextTrack: "Next track",
+      play: "Play",
+      pause: "Pause",
+      volume: "Volume",
     },
     ja: {
       library: "ライブラリ",
@@ -52,6 +70,7 @@
       downloading: (pct: number) => `OCRモデルを取得中 · ${pct}%`,
       downloadFailed: "OCRモデルを取得できませんでした",
       pageOf: (n: number, of: number) => `${of}ページ中 ${n}ページ`,
+      pagesOf: (a: number, b: number, of: number) => `${of}ページ中 ${a}–${b}ページ`,
       next: "次のページ",
       prev: "前のページ",
       pages: "ページ",
@@ -59,23 +78,46 @@
       region: (n: number, text: string) => `テキスト領域 ${n}: ${text}`,
       regions: (n: number) => `テキスト領域 ${n}個`,
       attach: "ページをカードに追加",
-      attachHelp: "最後にAnkiに追加したカードにこのページを追加します",
+      attachHelp: "このページ（文字をクリックしたページ）を最後にAnkiに追加したカードに追加します",
       attached: "最後のカードにページを追加しました",
       loading: "読み込み中…",
+      layout: "ページ表示",
+      onePage: "単ページ",
+      twoPages: "見開き（本と同じく2ページ並べて表示）",
+      shift: "見開きを1ページずらす",
+      shiftHelp: "見開きの2ページが合っていないときに、組み合わせを1ページずらします",
+      fullScreen: "全画面 (F11)",
+      exitFullScreen: "全画面を終了 (Esc)",
+      music: "音楽",
+      musicSub: (n: number, of: number) => `${of}曲中${n}曲目 · この本を読む間ループ再生`,
+      prevTrack: "前の曲",
+      nextTrack: "次の曲",
+      play: "再生",
+      pause: "一時停止",
+      volume: "音量",
     },
   });
 
   const PDF_WIDTH = 1600;
+  /** How far a page may be enlarged to fill the screen. */
+  const MAX_SCALE = 4;
+  /** Full screen: the controls fade after this long without the mouse moving. */
+  const IDLE_MS = 2500;
+
+  type Size = { w: number; h: number };
 
   let opened = $state<OpenedBook | null>(null);
-  let pageIndex = $state(0);
   let total = $state(1);
-  let text = $state<TextPage | null>(null);
-  let selected = $state<number | null>(null);
+  /** The pages in view, in reading order: one, or two side by side. */
+  let shown = $state.raw<number[]>([0]);
+  /** Their images' sizes, and the text found on them. */
+  let sizes = $state.raw<Size[]>([{ w: 1, h: 1 }]);
+  let texts = $state.raw<(TextPage | null)[]>([]);
+  let selected = $state<{ page: number; id: number } | null>(null);
   let error = $state("");
   let loading = $state(true);
-  let size = $state({ w: 1, h: 1 });
-  let scale = $state(1);
+  /** The pages' height on screen; side by side, they share it. */
+  let height = $state(1);
   let ocrAvailable = $state(false);
   /** The OCR model's download, while it's on its way (or why it failed). */
   let ocrModel = $state<OcrStatus | null>(null);
@@ -83,9 +125,13 @@
   let pdfHasText = $state(false);
   let toast = $state("");
   let debug = $state(false);
+  let idle = $state(false);
+  /** Music from the folder in Settings, as in VN mode; its controls open from a toolbar button. */
+  const music = new Music();
+  let musicOpen = $state(false);
 
   let stage = $state<HTMLDivElement>();
-  let canvas = $state<HTMLCanvasElement>();
+  let canvases = $state<HTMLCanvasElement[]>([]);
   let strip = $state<HTMLDivElement>();
   let pdf: PdfDocument | null = null;
   let pdfTask: Awaited<ReturnType<typeof openPdf>> | null = null;
@@ -93,11 +139,27 @@
   let lastWheel = 0;
   let loadSeq = 0;
   let disposed = false;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The next spread's images, loading ahead so the page turn is instant. */
+  let ahead: HTMLImageElement[] = [];
 
   const isPdf = $derived(opened?.book.format === "pdf");
   const lang = $derived(opened?.book.language || "ja");
   const rtl = $derived(opened?.book.vertical ?? true);
-  const regionCount = $derived(text ? regionsOf(text).length : 0);
+  const pageIndex = $derived(shown[0] ?? 0);
+  const lastShown = $derived(shown[shown.length - 1] ?? 0);
+  const regionCount = $derived(texts.reduce((n, p) => n + (p ? regionsOf(p).length : 0), 0));
+  const twoPages = $derived(settings["manga.spread"]);
+  const shifted = $derived(!!opened && settings["manga.shifted"].includes(opened.book.id));
+  /** How the pages fall into spreads; wide pages (known for comics) stay on their own. */
+  const layout = $derived(spreadsOf(total, (n) => isWide(opened?.pageSizes?.[n]), twoPages, shifted));
+  /** For each page, its spread in `layout`. */
+  const spreadOf = $derived.by(() => {
+    const index: number[] = [];
+    layout.forEach((s, i) => s.forEach((p) => (index[p] = i)));
+    return index;
+  });
+  const pageLabel = $derived(shown.length > 1 ? t.s.pagesOf(pageIndex + 1, lastShown + 1, total) : t.s.pageOf(pageIndex + 1, total));
   const thumbs = $derived.by(() => {
     const from = Math.max(0, pageIndex - 12);
     return Array.from({ length: Math.min(total, 25) }, (_, i) => from + i).filter((n) => n < total);
@@ -107,15 +169,21 @@
     if (opened?.hasMokuro) return { tone: "good", text: t.s.ready };
     if (!ocrAvailable && ocrModel?.download.running) return { tone: "wait", text: t.s.downloading(downloadPercent(ocrModel)), title: t.s.noEngineHelp };
     if (!ocrAvailable && ocrModel?.download.error) return { tone: "wait", text: t.s.downloadFailed, title: ocrModel.download.error };
-    if (!ocrAvailable) return { tone: "wait", text: text?.lines.length ? t.s.ready : t.s.noEngine, title: t.s.noEngineHelp };
+    if (!ocrAvailable) return { tone: "wait", text: texts.some((p) => p?.lines.length) ? t.s.ready : t.s.noEngine, title: t.s.noEngineHelp };
     if (isPdf && ocrDone < total) return { tone: "good", text: t.s.reading(ocrDone, total) };
     return { tone: "good", text: t.s.ready };
   });
 
+  /** The spread that page `n` is in. */
+  const spreadAt = (n: number) => layout[spreadOf[Math.max(0, Math.min(total - 1, n))]] ?? [Math.max(0, Math.min(total - 1, n))];
+
   function fitStage() {
     if (!stage) return;
-    const pad = 32;
-    scale = Math.min((stage.clientWidth - pad) / size.w, (stage.clientHeight - pad) / size.h, 4);
+    const pad = ui.focus ? 0 : 32;
+    // Side by side, the pages are the same height, as in a printed book.
+    const across = sizes.reduce((sum, s) => sum + s.w / s.h, 0) || 1;
+    const tallest = Math.max(...sizes.map((s) => s.h));
+    height = Math.max(1, Math.min(stage.clientHeight - pad, (stage.clientWidth - pad) / across, tallest * MAX_SCALE));
   }
 
   /** The page's text: the PDF's own, or from .mokuro / OCR. */
@@ -125,47 +193,82 @@
     return null;
   }
 
+  /** Puts a page's text in its slot (if that spread is still showing). */
+  function setText(seq: number, slot: number, found: TextPage | null) {
+    if (seq !== loadSeq) return;
+    const size = sizes[slot];
+    // .mokuro sizes the text for its own image; scale it to this one if they differ.
+    const fitted = found && size && (found.width !== size.w || found.height !== size.h) ? rescale(found, size.w / found.width, size.h / found.height) : found;
+    texts = texts.map((p, i) => (i === slot ? fitted : p));
+  }
+
+  /** Shows the spread with page `n` in it. */
   async function show(n: number) {
     if (!opened) return;
     const seq = ++loadSeq;
-    logPage();
-    pageIndex = Math.max(0, Math.min(total - 1, n));
-    selected = null;
-    text = null;
+    const target = spreadAt(n);
     loading = true;
     error = "";
     try {
-      if (isPdf && pdf && canvas) {
-        const { page, viewport } = await renderPage(pdf, pageIndex, PDF_WIDTH, canvas);
-        if (seq !== loadSeq) return;
-        size = { w: canvas.width, h: canvas.height };
-        const own = await pageText(page, viewport);
-        if (seq !== loadSeq) return;
-        pdfHasText = !!own;
-        // Results are checked against loadSeq before use: a slow OCR of an earlier page mustn't land on this one.
-        const found = own ?? (ocrAvailable ? await api.ocrImage(opened.book.id, pageIndex, canvasBase64(canvas)).catch(() => null) : null);
-        if (seq !== loadSeq) return;
-        text = found;
-        if (!own && ocrAvailable) refreshOcrProgress();
+      if (isPdf) {
+        if (!pdf) return;
+        logPage();
+        shown = target;
+        selected = null;
+        texts = target.map(() => null);
+        await tick();
+        const rendered = [];
+        for (const [i, p] of target.entries()) {
+          rendered.push(await renderPage(pdf, p, PDF_WIDTH, canvases[i]));
+          if (seq !== loadSeq) return;
+        }
+        sizes = target.map((_, i) => ({ w: canvases[i].width, h: canvases[i].height }));
+        fitStage();
+        shownAt = Date.now();
+        loading = false;
+        let own = false;
+        for (const [i, p] of target.entries()) {
+          const { page, viewport } = rendered[i];
+          const found = await pageText(page, viewport);
+          if (seq !== loadSeq) return;
+          own ||= !!found;
+          pdfHasText = own;
+          // Results are checked against loadSeq before use: a slow OCR of an earlier page mustn't land on this one.
+          setText(seq, i, found ?? (ocrAvailable ? await api.ocrImage(opened.book.id, p, canvasBase64(canvases[i])).catch(() => null) : null));
+          if (!found && ocrAvailable) refreshOcrProgress();
+        }
       } else {
-        const url = bookUrl(opened.book.id, opened.pages[pageIndex]);
-        const img = new Image();
-        img.src = url;
-        await img.decode();
-        if (seq !== loadSeq) return;
-        size = { w: img.naturalWidth, h: img.naturalHeight };
-        const found = await textFor(pageIndex);
-        if (seq !== loadSeq) return;
-        // .mokuro sizes the text for its own image; scale it to this one if they differ.
-        text = found && (found.width !== size.w || found.height !== size.h) ? rescale(found, size.w / found.width, size.h / found.height) : found;
-      }
-      if (seq !== loadSeq) return;
-      fitStage();
-      shownAt = Date.now();
-      // A comic without .mokuro: read the next pages ahead, so they're ready.
-      if (!isPdf && ocrAvailable && !opened.hasMokuro) {
         const book = opened.book.id;
-        for (let k = 1; k <= 3 && pageIndex + k < total; k++) api.comicText(book, pageIndex + k, true).catch(() => {});
+        const images = await Promise.all(
+          target.map(async (p) => {
+            const img = new Image();
+            img.src = bookUrl(book, opened!.pages[p]);
+            await img.decode();
+            return img;
+          }),
+        );
+        if (seq !== loadSeq) return;
+        // The new spread is ready: log the one being left, then swap them at once.
+        logPage();
+        shown = target;
+        selected = null;
+        sizes = images.map((img) => ({ w: img.naturalWidth, h: img.naturalHeight }));
+        texts = target.map(() => null);
+        fitStage();
+        shownAt = Date.now();
+        loading = false;
+        target.forEach((p, i) => textFor(p).then((found) => setText(seq, i, found)));
+        // A comic without .mokuro: read the next pages ahead, so they're ready.
+        if (ocrAvailable && !opened.hasMokuro) {
+          for (let k = 1; k <= 4 && lastShown + k < total; k++) api.comicText(book, lastShown + k, true).catch(() => {});
+        }
+        if (lastShown < total - 1) {
+          ahead = spreadAt(lastShown + 1).map((p) => {
+            const img = new Image();
+            img.src = bookUrl(book, opened!.pages[p]);
+            return img;
+          });
+        }
       }
       savePosition();
       keepThumbInView();
@@ -187,38 +290,78 @@
 
   function savePosition() {
     if (!opened) return;
-    const progress = total > 0 ? (pageIndex + 1) / total : 0;
+    const progress = total > 0 ? (lastShown + 1) / total : 0;
     api
       .savePosition(opened.book.id, { chapter: pageIndex, chapterChar: 0, beforeChar: false, chapterProgress: 0, progress })
       .catch(() => {});
-    if (pageIndex === total - 1 && !opened.book.finishedAt) {
+    if (lastShown === total - 1 && !opened.book.finishedAt) {
       opened.book.finishedAt = Date.now();
       api.setFinished(opened.book.id, true).catch(() => {});
     }
   }
 
-  /** Logs the page being left (its text characters and time) for Insights and Tidepool. */
+  /**
+   * Logs the pages being left (their text characters and time) for Insights
+   * and Tidepool: one row per page, the time shared between the pages with text.
+   */
   function logPage() {
-    if (!opened || !text || Date.now() - shownAt < 1500) return;
-    const body = regionsOf(text).map((r) => r.text).join("\n");
-    api
-      .logPage({
-        bookId: opened.book.id,
-        chapter: 0,
-        page: pageIndex,
-        pagesInChapter: total,
-        chars: countChars(body),
-        words: countWords(body),
-        mode: "manga",
-        text: body,
-        startedAt: shownAt,
-        endedAt: Date.now(),
-      })
-      .catch(() => {});
+    if (!opened || Date.now() - shownAt < 1500) return;
+    const read = shown.map((page, i) => ({ page, text: texts[i] })).filter((p) => p.text);
+    const share = (Date.now() - shownAt) / Math.max(1, read.length);
+    read.forEach(({ page, text }, i) => {
+      const body = regionsOf(text!).map((r) => r.text).join("\n");
+      api
+        .logPage({
+          bookId: opened!.book.id,
+          chapter: 0,
+          page,
+          pagesInChapter: total,
+          chars: countChars(body),
+          words: countWords(body),
+          mode: "manga",
+          text: body,
+          startedAt: Math.round(shownAt + i * share),
+          endedAt: Math.round(shownAt + (i + 1) * share),
+        })
+        .catch(() => {});
+    });
   }
 
-  const next = () => pageIndex < total - 1 && show(pageIndex + 1);
+  const next = () => lastShown < total - 1 && show(lastShown + 1);
   const prev = () => pageIndex > 0 && show(pageIndex - 1);
+
+  function setTwoPages(two: boolean) {
+    if (two === twoPages) return;
+    setSetting("manga.spread", two);
+    show(pageIndex);
+  }
+
+  /** Pairs this book's pages one later, or back again. */
+  function toggleShift() {
+    if (!opened) return;
+    const id = opened.book.id;
+    const list = settings["manga.shifted"];
+    setSetting("manga.shifted", list.includes(id) ? list.filter((b) => b !== id) : [...list, id]);
+    show(pageIndex);
+  }
+
+  async function enterFocus() {
+    ui.focus = true;
+    wake();
+    await getCurrentWindow().setFullscreen(true).catch(() => {});
+  }
+
+  async function exitFocus() {
+    ui.focus = false;
+    await getCurrentWindow().setFullscreen(false).catch(() => {});
+  }
+
+  /** Full screen: shows the controls (and pointer) again, until the mouse rests. */
+  function wake() {
+    idle = false;
+    clearTimeout(idleTimer);
+    if (ui.focus) idleTimer = setTimeout(() => (idle = true), IDLE_MS);
+  }
 
   function keepThumbInView() {
     tick().then(() => strip?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "center" }));
@@ -272,14 +415,15 @@
   async function ocrInBackground() {
     if (!opened || !pdf || !ocrAvailable) return;
     const work = document.createElement("canvas");
+    const from = pageIndex;
     const order = [...Array(total).keys()].sort((a, b) => {
-      const da = a >= pageIndex ? a - pageIndex : total + pageIndex - a;
-      const db = b >= pageIndex ? b - pageIndex : total + pageIndex - b;
+      const da = a >= from ? a - from : total + from - a;
+      const db = b >= from ? b - from : total + from - b;
       return da - db;
     });
     for (const n of order) {
       if (disposed) return;
-      if (n === pageIndex) continue;
+      if (shown.includes(n)) continue;
       try {
         const { page, viewport } = await renderPage(pdf, n, PDF_WIDTH, work);
         if (await pageText(page, viewport)) continue;
@@ -294,19 +438,22 @@
 
   async function attachPage() {
     if (!opened) return;
+    // Two pages showing: the one whose text was clicked, else the first.
+    const page = selected?.page ?? pageIndex;
+    const slot = Math.max(0, shown.indexOf(page));
     try {
       let image: string;
       let ext = "png";
-      if (isPdf && canvas) image = canvasBase64(canvas);
+      if (isPdf && canvases[slot]) image = canvasBase64(canvases[slot]);
       else {
-        const blob = await (await fetch(bookUrl(opened.book.id, opened.pages[pageIndex]))).blob();
+        const blob = await (await fetch(bookUrl(opened.book.id, opened.pages[page]))).blob();
         const bytes = new Uint8Array(await blob.arrayBuffer());
         let binary = "";
         for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
         image = btoa(binary);
         ext = blob.type.includes("png") ? "png" : blob.type.includes("webp") ? "webp" : "jpg";
       }
-      await api.ankiAttachPicture(image, `gromit-${opened.book.id.slice(0, 8)}-p${pageIndex + 1}.${ext}`);
+      await api.ankiAttachPicture(image, `gromit-${opened.book.id.slice(0, 8)}-p${page + 1}.${ext}`);
       flash(t.s.attached);
     } catch (e) {
       flash(String(e));
@@ -331,8 +478,15 @@
       prev();
     } else if (e.key === "Home") show(0);
     else if (e.key === "End") show(total - 1);
-    else if (e.key === "Escape") selected = null;
-    else if (e.key === "F8") debug = !debug;
+    else if (e.key === "Escape") {
+      if (musicOpen) musicOpen = false;
+      else if (selected) selected = null;
+      else if (ui.focus) exitFocus();
+    } else if (e.key === "F11") {
+      e.preventDefault();
+      if (ui.focus) exitFocus();
+      else enterFocus();
+    } else if (e.key === "F8") debug = !debug;
   }
 
   function onWheel(e: WheelEvent) {
@@ -359,6 +513,7 @@
         opened = await api.openBook(id);
         if (disposed) return;
         setDocumentTitle(opened.book.title);
+        music.load(opened.book.id);
         ocrAvailable = (await api.ocrStatus().catch(() => ({ available: false }))).available;
         if (opened.book.format === "pdf") {
           const task = await openPdf(bookUrl(opened.book.id, "_gromit/file"));
@@ -388,7 +543,7 @@
         pushed = String(pageIndex + 1);
         pullPosition();
         pushTimer = setInterval(pushPosition, 120_000);
-        // Pages that need OCR, and no model yet: fetch it, then read this page again.
+        // Pages that need OCR, and no model yet: fetch it, then read these pages again.
         if (!ocrAvailable && !disposed && (isPdf ? !pdfHasText : !opened.hasMokuro)) {
           ocrAvailable = await ensureOcrModel((s) => (ocrModel = s), () => disposed).catch(() => false);
           if (ocrAvailable && !disposed) await show(pageIndex);
@@ -403,60 +558,140 @@
     return () => {
       disposed = true;
       observer.disconnect();
+      clearTimeout(idleTimer);
       clearInterval(pushTimer);
       pushPosition();
       logPage();
+      music.dispose();
       pdfTask?.destroy();
       setDocumentTitle("");
+      if (ui.focus) exitFocus();
     };
   });
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window
+  onkeydown={onKey}
+  onpointermove={wake}
+  onpointerdown={(e) => musicOpen && !(e.target as Element).closest?.(".music-wrap") && (musicOpen = false)}
+/>
 
-<div class="manga">
-  <div class="toolbar">
-    <button type="button" class="gel silver" onclick={() => goto("/")}><Icon name="chevron-left" size={18} />{t.s.library}</button>
-    <div class="titles">
-      <b {lang}>{opened?.book.title ?? ""}</b>
-      <small>{isPdf ? (pdfHasText ? t.s.pdf : t.s.scan) : t.s.manga} · {t.s.regions(regionCount)}</small>
+{#snippet musicControl()}
+  {#if music.tracks.length}
+    <div class="music-wrap">
+      <button type="button" class="gel toggle square" class:on={music.playing} aria-expanded={musicOpen} aria-label={t.s.music} title={music.name} onclick={() => (musicOpen = !musicOpen)}>
+        {#if music.playing}<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>{:else}<Icon name="music" size={18} />{/if}
+      </button>
+      {#if musicOpen}
+        <section class="music glass" aria-label={t.s.music}>
+          <span class="mtext">
+            <b>{music.name}</b>
+            <small>{t.s.musicSub(music.track + 1, music.tracks.length)}</small>
+          </span>
+          <span class="mctl">
+            <button type="button" class="round" aria-label={t.s.prevTrack} title={t.s.prevTrack} onclick={() => music.setTrack(music.track - 1)}><Icon name="prev" size={16} /></button>
+            <button type="button" class="playorb" aria-label={music.playing ? t.s.pause : t.s.play} title={music.playing ? t.s.pause : t.s.play} onclick={() => music.toggle()}>
+              <Icon name={music.playing ? "pause" : "play"} size={18} fill={music.playing ? "none" : "currentColor"} />
+            </button>
+            <button type="button" class="round" aria-label={t.s.nextTrack} title={t.s.nextTrack} onclick={() => music.setTrack(music.track + 1)}><Icon name="next" size={16} /></button>
+            <Icon name="volume" size={16} />
+            <input type="range" min="0" max="100" aria-label={t.s.volume} bind:value={music.volume} />
+          </span>
+        </section>
+      {/if}
     </div>
-    <span class="chip {chip.tone}" title={chip.title}><Icon name="sparkles" size={14} />{chip.text}</span>
-    <div class="right">
-      <button type="button" class="gel toggle" title={t.s.attachHelp} onclick={attachPage}><Icon name="image" size={16} />{t.s.attach}</button>
-      <div class="nav seg" role="group" aria-label={t.s.pages} dir={rtl ? "rtl" : "ltr"}>
-        <button type="button" class="gel" aria-label={t.s.prev} title={t.s.prev} disabled={pageIndex === 0} onclick={prev}>
-          <Icon name={rtl ? "chevron" : "chevron-left"} size={18} />
-        </button>
-        <span class="count" dir="ltr">{t.s.pageOf(pageIndex + 1, total)}</span>
-        <button type="button" class="gel" aria-label={t.s.next} title={t.s.next} disabled={pageIndex >= total - 1} onclick={next}>
-          <Icon name={rtl ? "chevron-left" : "chevron"} size={18} />
-        </button>
+  {/if}
+{/snippet}
+
+{#snippet layoutControls()}
+  <div class="seg" role="group" aria-label={t.s.layout}>
+    <button type="button" class="gel toggle" aria-pressed={!twoPages} aria-label={t.s.onePage} title={t.s.onePage} onclick={() => setTwoPages(false)}>
+      <Icon name="page" size={18} />
+    </button>
+    <button type="button" class="gel toggle" aria-pressed={twoPages} aria-label={t.s.twoPages} title={t.s.twoPages} onclick={() => setTwoPages(true)}>
+      <Icon name="spread" size={18} />
+    </button>
+  </div>
+  {#if twoPages}
+    <button type="button" class="gel toggle square" aria-pressed={shifted} aria-label={t.s.shift} title={t.s.shiftHelp} onclick={toggleShift}>
+      <Icon name="shift" size={18} />
+    </button>
+  {/if}
+{/snippet}
+
+<div class="manga" class:focus={ui.focus} class:idle={ui.focus && idle}>
+  {#if !ui.focus}
+    <div class="toolbar">
+      <button type="button" class="gel silver" onclick={() => goto("/")}><Icon name="chevron-left" size={18} />{t.s.library}</button>
+      <div class="titles">
+        <b {lang}>{opened?.book.title ?? ""}</b>
+        <small>{isPdf ? (pdfHasText ? t.s.pdf : t.s.scan) : t.s.manga} · {t.s.regions(regionCount)}</small>
+      </div>
+      <span class="chip {chip.tone}" title={chip.title}><Icon name="sparkles" size={14} />{chip.text}</span>
+      <div class="right">
+        {@render musicControl()}
+        <button type="button" class="gel toggle" title={t.s.attachHelp} onclick={attachPage}><Icon name="image" size={16} />{t.s.attach}</button>
+        {@render layoutControls()}
+        <button type="button" class="gel square" aria-label={t.s.fullScreen} title={t.s.fullScreen} onclick={enterFocus}><Icon name="expand" size={18} /></button>
+        <div class="nav seg" role="group" aria-label={t.s.pages} dir={rtl ? "rtl" : "ltr"}>
+          <button type="button" class="gel" aria-label={t.s.prev} title={t.s.prev} disabled={pageIndex === 0} onclick={prev}>
+            <Icon name={rtl ? "chevron" : "chevron-left"} size={18} />
+          </button>
+          <span class="count" dir="ltr">{pageLabel}</span>
+          <button type="button" class="gel" aria-label={t.s.next} title={t.s.next} disabled={lastShown >= total - 1} onclick={next}>
+            <Icon name={rtl ? "chevron-left" : "chevron"} size={18} />
+          </button>
+        </div>
       </div>
     </div>
-  </div>
+  {/if}
 
   <div class="stage" bind:this={stage} onwheel={onWheel}>
-    <div class="page" style:width="{size.w}px" style:height="{size.h}px" style:transform="translate(-50%, -50%) scale({scale})">
-      {#if isPdf}
-        <canvas bind:this={canvas}></canvas>
-      {:else if opened}
-        <img src={bookUrl(opened.book.id, opened.pages[pageIndex])} alt={t.s.page(pageIndex + 1)} draggable="false" />
-      {/if}
-      {#if text}
-        <TextLayer page={text} {selected} {lang} {debug} regionLabel={t.s.region} onselect={(id) => (selected = id)} />
-      {/if}
+    <div class="spread" class:rtl class:two={shown.length > 1} style:height="{height}px">
+      {#each shown as n, i (i)}
+        {@const size = sizes[i] ?? sizes[0]}
+        {@const k = height / size.h}
+        <!-- The page at its natural size, scaled as a whole, so the text layer stays on the ink. -->
+        {@const binding = shown.length > 1 ? ((i === 0) === rtl ? "left" : "right") : null}
+        <div class="slot" class:inner-left={binding === "left"} class:inner-right={binding === "right"} style:width="{size.w * k}px">
+          <div class="page" style:width="{size.w}px" style:height="{size.h}px" style:transform="scale({k})">
+            {#if isPdf}
+              <canvas bind:this={canvases[i]}></canvas>
+            {:else if opened}
+              <img src={bookUrl(opened.book.id, opened.pages[n])} alt={t.s.page(n + 1)} draggable="false" />
+            {/if}
+            {#if texts[i]}
+              <TextLayer
+                page={texts[i]!}
+                selected={selected?.page === n ? selected.id : null}
+                {lang}
+                {debug}
+                regionLabel={t.s.region}
+                onselect={(id) => (selected = id === null ? null : { page: n, id })}
+              />
+            {/if}
+          </div>
+        </div>
+      {/each}
     </div>
     <button type="button" class="edge left" aria-label={rtl ? t.s.next : t.s.prev} onclick={() => (rtl ? next() : prev())}></button>
     <button type="button" class="edge right" aria-label={rtl ? t.s.prev : t.s.next} onclick={() => (rtl ? prev() : next())}></button>
+    {#if ui.focus}
+      <div class="hud fabs">
+        {@render musicControl()}
+        {@render layoutControls()}
+        <button type="button" class="gel silver square" aria-label={t.s.exitFullScreen} title={t.s.exitFullScreen} onclick={exitFocus}><Icon name="shrink" size={18} /></button>
+      </div>
+      <span class="hud folio" dir="ltr">{pageLabel}</span>
+    {/if}
     {#if loading}<div class="loading">{t.s.loading}</div>{/if}
     {#if error}<div class="error glass" role="alert">{error}</div>{/if}
   </div>
 
-  {#if opened}
+  {#if opened && !ui.focus}
     <div class="strip glass" role="group" aria-label={t.s.pages} bind:this={strip} dir={rtl ? "rtl" : "ltr"}>
       {#each thumbs as n (n)}
-        <button type="button" class="thumb" aria-label={t.s.page(n + 1)} aria-current={n === pageIndex ? "page" : undefined} onclick={() => show(n)}>
+        <button type="button" class="thumb" class:shown={shown.includes(n)} aria-label={t.s.page(n + 1)} aria-current={n === pageIndex ? "page" : undefined} onclick={() => show(n)}>
           {#if !isPdf}<img src={bookUrl(opened.book.id, opened.pages[n])} alt="" loading="lazy" />{:else}<span class="pdfthumb"></span>{/if}
           <span>{n + 1}</span>
         </button>
@@ -483,7 +718,14 @@
     gap: 12px;
     padding: 12px 18px 14px;
   }
+  .manga.focus {
+    padding: 0;
+    gap: 0;
+  }
   .toolbar {
+    /* Above the stage, so the music player can open over the page. */
+    position: relative;
+    z-index: 5;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -538,9 +780,115 @@
   .right > .gel {
     height: 42px;
   }
-  .nav .gel {
+  .square {
+    width: 42px;
+    padding: 0;
+  }
+  .seg .gel {
     width: 40px;
     padding: 0;
+  }
+  .music-wrap {
+    position: relative;
+  }
+  .music-wrap > .gel {
+    height: 42px;
+  }
+  /* Playing: the button lights up, with a little equaliser in it. */
+  .music-wrap > .gel.on {
+    background: linear-gradient(180deg, #f2fbff 0%, #c9ecfd 48%, #94d7f7 52%, #bfe9fc 100%);
+    border-color: #4ea7d8;
+  }
+  .eq {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 16px;
+  }
+  .eq i {
+    width: 3px;
+    height: 16px;
+    border-radius: 2px;
+    background: linear-gradient(180deg, #5cc8f5, #0a6fb0);
+    transform-origin: bottom;
+    animation: eq 0.9s ease-in-out infinite;
+  }
+  .eq i:nth-child(2) {
+    animation-delay: -0.3s;
+  }
+  .eq i:nth-child(3) {
+    animation-delay: -0.6s;
+  }
+  @keyframes eq {
+    0%,
+    100% {
+      transform: scaleY(0.3);
+    }
+    50% {
+      transform: scaleY(1);
+    }
+  }
+  .music {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    z-index: 8;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 300px;
+    padding: 12px 14px 10px;
+  }
+  .mtext {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.3;
+  }
+  .mtext b {
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mtext small {
+    font-size: 12px;
+    color: var(--ink-soft);
+  }
+  .mctl {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .mctl input {
+    flex: 1;
+    min-width: 0;
+  }
+  .round {
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .round:hover {
+    background: rgba(127, 216, 255, 0.28);
+  }
+  .playorb {
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    border: 1px solid #2f8fc6;
+    color: #ffffff;
+    cursor: pointer;
+    background: radial-gradient(circle at 50% 120%, #8ff0ff 0%, #1aa6e6 50%, #0a5fa3 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
   }
   .count {
     min-width: 96px;
@@ -548,6 +896,7 @@
     font-weight: 600;
     font-size: 13px;
     align-self: center;
+    white-space: nowrap;
   }
   .stage {
     position: relative;
@@ -558,14 +907,37 @@
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(220, 240, 252, 0.4));
     box-shadow: inset 0 1px 0 #fff, inset 0 0 40px rgba(0, 80, 140, 0.08), 0 14px 34px rgba(3, 58, 104, 0.14);
   }
-  /* The page at its natural size, centred and scaled as a whole, so the text layer stays on the ink. */
-  .page {
+  /* Full screen: the pages on a dark ground, nothing else. */
+  .focus .stage {
+    border-radius: 0;
+    box-shadow: none;
+    background: radial-gradient(ellipse at 50% 40%, #1c3246, #08131d 75%);
+  }
+  .idle .stage {
+    cursor: none;
+  }
+  /* One page, or two side by side (in reading order: right to left for manga), centred. */
+  .spread {
     position: absolute;
     left: 50%;
     top: 50%;
-    transform-origin: center;
+    transform: translate(-50%, -50%);
+    display: flex;
     box-shadow: 0 18px 40px rgba(0, 40, 80, 0.3), 0 0 0 1px rgba(0, 0, 0, 0.08);
     background: #ffffff;
+  }
+  .spread.rtl {
+    flex-direction: row-reverse;
+  }
+  .slot {
+    position: relative;
+    height: 100%;
+  }
+  .page {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
   }
   .page img,
   .page canvas {
@@ -573,6 +945,24 @@
     width: 100%;
     height: 100%;
     user-select: none;
+  }
+  /* The shadow of the binding, where the two pages meet. */
+  .slot.inner-left::after,
+  .slot.inner-right::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 7%;
+    pointer-events: none;
+  }
+  .slot.inner-left::after {
+    left: 0;
+    background: linear-gradient(90deg, rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.04) 35%, transparent);
+  }
+  .slot.inner-right::after {
+    right: 0;
+    background: linear-gradient(270deg, rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.04) 35%, transparent);
   }
   .edge {
     position: absolute;
@@ -597,11 +987,52 @@
   .edge:focus-visible {
     opacity: 1;
   }
+  .idle .edge {
+    cursor: none;
+  }
+  .hud {
+    position: absolute;
+    z-index: 6;
+    transition: opacity 0.3s ease;
+  }
+  .idle .hud:not(:hover, :focus-within) {
+    opacity: 0;
+  }
+  .fabs {
+    top: 14px;
+    right: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .fabs > .gel {
+    height: 42px;
+  }
+  .fabs .seg {
+    background: rgba(255, 255, 255, 0.82);
+  }
+  .folio {
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #e8f3fb;
+    background: rgba(8, 19, 29, 0.6);
+    pointer-events: none;
+  }
   .loading {
     position: absolute;
     inset: auto 0 12px;
     text-align: center;
     color: var(--ink-soft);
+    pointer-events: none;
+  }
+  .focus .loading {
+    bottom: 44px;
+    color: #b9cfe0;
   }
   .error {
     position: absolute;
@@ -631,7 +1062,7 @@
     background: rgba(255, 255, 255, 0.5);
     cursor: pointer;
   }
-  .thumb[aria-current="page"] {
+  .thumb.shown {
     background: linear-gradient(180deg, #f2fbff 0%, #c9ecfd 48%, #94d7f7 52%, #bfe9fc 100%);
     border-color: #4ea7d8;
   }
