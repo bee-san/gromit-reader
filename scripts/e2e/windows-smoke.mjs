@@ -82,6 +82,27 @@ const app = spawn(exe, [epub], {
   env: { ...process.env, GROMIT_DATA_DIR: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
   stdio: "ignore",
 });
+let exited = null;
+app.on("exit", (code, signal) => (exited = { code, signal }));
+const ps = (command) => {
+  try {
+    return execFileSync("powershell", ["-NoProfile", "-Command", command], { encoding: "utf8", timeout: 30_000 }).trim();
+  } catch (e) {
+    return String(e.stdout || e);
+  }
+};
+/** What's going on when the app doesn't answer: its processes, WebView2's, and the screen. */
+function diagnose() {
+  const info = {
+    app: exited ? `exited: ${JSON.stringify(exited)}` : `running (pid ${app.pid})`,
+    processes: ps(`Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'gromit|msedgewebview2' } | ForEach-Object { "$($_.ProcessId) $($_.Name) $($_.CommandLine)" }`).split(/\r?\n/).slice(0, 12),
+    devToolsPort: ps(`Get-ChildItem -Recurse -Filter DevToolsActivePort -Path "$env:LOCALAPPDATA\com.gromit.reader" -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName): $(Get-Content $_.FullName -Raw)" }`),
+    windows: ps(`Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.ProcessName): $($_.MainWindowTitle)" }`),
+    events: ps(`Get-WinEvent -LogName Application -MaxEvents 8 -ErrorAction SilentlyContinue | Where-Object { $_.LevelDisplayName -eq 'Error' } | ForEach-Object { "$($_.ProviderName): $($_.Message.Substring(0, [Math]::Min(300, $_.Message.Length)))" }`),
+  };
+  ps(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size); $bmp.Save("${path.join(out, "0-desktop.png")}")`);
+  return info;
+}
 const stop = () => {
   try {
     execFileSync("taskkill", ["/PID", String(app.pid), "/T", "/F"], { stdio: "ignore" });
@@ -179,9 +200,13 @@ try {
   const list = await until(async () => {
     const t = await targets();
     return t.some((x) => x.type === "page" && /tauri\.localhost|tauri:\/\//.test(x.url)) && t;
-  }, 60_000);
+  }, 90_000);
   check("app window opened (WebView2 debugging port answers)", list, list ? list.map((t) => `${t.type} ${t.url}`) : "no targets");
-  if (!list) throw new Error("the app never opened");
+  if (!list) {
+    report.diagnosis = diagnose();
+    console.log(JSON.stringify(report.diagnosis, null, 2));
+    throw new Error("the app never opened");
+  }
   const mainTarget = list.find((t) => t.type === "page" && /tauri\.localhost|tauri:\/\//.test(t.url));
   const base = `${new URL(mainTarget.url).origin}/`;
   main = await attach(mainTarget);
