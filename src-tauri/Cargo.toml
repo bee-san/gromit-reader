@@ -61,3 +61,8 @@ devserver = ["dep:tiny_http"]
 name = "gromit-devserver"
 path = "src/devserver.rs"
 required-features = ["devserver"]
+
+[[bin]]
+name = "gromit-relay"
+path = "src/relayserver.rs"
+required-features = ["devserver"]

@@ -102,6 +102,10 @@ The backend (`src-tauri/src/`):
 - **The production build under the CSP:** `scripts/dev/serve-build.mjs` serves `build/` with the policy from `tauri.conf.json` and hashes for the inline scripts, as Tauri adds them.
 - `scripts/dev/reader-preview.mjs` screenshots a book; `scripts/dev/demo-media.mjs` makes the README's media.
 - **The OCR model on real pages:** `GROMIT_PPOCR_DIR=<model dir> GROMIT_OCR_PAGES=a.jpg,b.jpg cargo test --release reads_real_pages -- --ignored --nocapture`.
+- **The relay against real Hachidoris:** Hachidori's own two-Chrome test (`test/chrome-sharing.mjs`) runs with Gromit's relay in place of the add-on's `server.py`:
+  - `cargo build --features devserver --bin gromit-relay` in `src-tauri`, then `HACHIDORI_RELAY_SERVER=<gromit>/scripts/dev/hachidori-relay.py node test/chrome-sharing.mjs` in Hachidori.
+  - On 2026-11-07 (Hachidori 0.5.0) 14 of 17 checks passed: linking, lookups and mining through the host, shared settings and personal dictionary, dictionary replacement, the host closing and coming back, unlinking, and a linked overlay like Gromit's.
+  - The other three are by design: the add-on's Yomitan-compatible HTTP API (two checks), which Gromit's relay doesn't have, and sharing with other computers, which it refuses. The network check stops the test, so the later checks need it skipped in a copy of the test.
 
 ## What the other apps expect
 
