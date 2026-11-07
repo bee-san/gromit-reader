@@ -124,6 +124,17 @@ fn set_host_status(app: &AppHandle, status: HostStatus) {
     let _ = app.emit_to("main", "hachidori-status", status);
 }
 
+/// WebView2's browser arguments, for every window (WebView2 refuses windows that
+/// share a data folder but not their arguments). Tauri passes its own, which
+/// makes WebView2 ignore WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, so when that's
+/// set it's added to Tauri's here: `--remote-debugging-port=9222` lets DevTools
+/// or the end-to-end test (scripts/e2e/windows-smoke.mjs) drive the app.
+fn browser_args() -> Option<String> {
+    let extra = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok().filter(|a| !a.trim().is_empty())?;
+    // wry's own defaults (no mini menu, no SmartScreen, autoplay for VN mode's music).
+    Some(format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required {extra}"))
+}
+
 /// Opens (or reloads) the hidden window that keeps Hachidori's engine running
 /// and linked. The UI calls this once the main page has loaded, by which time
 /// WebView2 has finished loading the extension, and again when the link
@@ -173,7 +184,7 @@ fn hachidori_start(
         window.navigate(url).map_err(|e| e.to_string())?;
         return Ok(true);
     }
-    WebviewWindowBuilder::new(&app, HOST_WINDOW, WebviewUrl::External(url))
+    let mut host = WebviewWindowBuilder::new(&app, HOST_WINDOW, WebviewUrl::External(url))
         .title("Hachidori engine")
         .visible(false)
         .skip_taskbar(true)
@@ -182,9 +193,11 @@ fn hachidori_start(
             if let Some(status) = HostStatus::from_title(&title) {
                 set_host_status(window.app_handle(), status);
             }
-        })
-        .build()
-        .map_err(|e| e.to_string())?;
+        });
+    if let Some(args) = browser_args() {
+        host = host.additional_browser_args(&args);
+    }
+    host.build().map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -205,12 +218,14 @@ fn open_hachidori_settings(app: AppHandle, state: State<'_, HachidoriState>) -> 
     let url = hachidori::page_url(prepared, "settings.html")
         .parse::<Url>()
         .map_err(|e| e.to_string())?;
-    WebviewWindowBuilder::new(&app, SETTINGS_WINDOW, WebviewUrl::External(url))
+    let mut window = WebviewWindowBuilder::new(&app, SETTINGS_WINDOW, WebviewUrl::External(url))
         .title("Hachidori settings — Gromit Reader")
         .inner_size(1100.0, 820.0)
-        .browser_extensions_enabled(true)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .browser_extensions_enabled(true);
+    if let Some(args) = browser_args() {
+        window = window.additional_browser_args(&args);
+    }
+    window.build().map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -288,6 +303,9 @@ pub fn run() {
                 .browser_extensions_enabled(cfg!(windows));
             if let Some(dir) = &hachidori.extensions_dir {
                 main = main.extensions_path(dir);
+            }
+            if let Some(args) = browser_args() {
+                main = main.additional_browser_args(&args);
             }
             main.build()?;
             app.manage(HachidoriState {

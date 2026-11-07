@@ -1,8 +1,9 @@
-# Installs a release's Windows installer on a GitHub Windows runner and runs
+# Installs Gromit Reader on a GitHub Windows runner and runs
 # scripts/e2e/windows-smoke.mjs against the installed app: Hachidori in
 # WebView2, the relay, OCR, Claude Code through claude.cmd, file associations.
-# The report and screenshots are the run's artifact. Run it by hand with the
-# release's tag (drafts too).
+# The report and screenshots are the run's artifact. Run it by hand: with a
+# release's tag (drafts too) it tests that release's installer; without one it
+# builds the installer from the branch it runs on.
 
 name: Windows end-to-end
 
@@ -10,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag whose installer to test"
-        required: true
-        default: v0.1.1
+        description: "Release tag whose installer to test (empty: build this branch)"
+        required: false
+        default: ""
 
 permissions:
   contents: write # reading draft releases
@@ -20,18 +21,39 @@ permissions:
 jobs:
   e2e:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Download the installer
+        if: inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download ${{ inputs.tag }} -R ${{ github.repository }} -p "*-setup.exe" -D installer
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: inputs.tag == ''
+      - uses: swatinem/rust-cache@v2
+        if: inputs.tag == ''
+        with:
+          workspaces: "src-tauri -> target"
+      - name: Build the installer
+        if: inputs.tag == ''
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npm ci
+          npm run prepare:hachidori
+          npm run tauri build -- --config src-tauri/tauri.bundle.conf.json
+          New-Item -ItemType Directory -Force installer | Out-Null
+          Copy-Item src-tauri/target/release/bundle/nsis/*-setup.exe installer/
 
       - name: Install
         shell: pwsh

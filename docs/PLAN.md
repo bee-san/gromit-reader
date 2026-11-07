@@ -120,7 +120,7 @@ The backend (`src-tauri/src/`):
 
 ## Still to check on Windows
 
-1. **Hachidori in WebView2:** run `npm run prepare:hachidori`, then `npm run tauri dev`. Check that the extension loads, that the chip reaches *linked* with the browser's Hachidori sharing (through Gromit's relay, then again with Anki open), that pop-ups appear on vertical text, and that link buttons open in the browser. To test through CDP, run with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`.
+1. **Hachidori in WebView2:** run `npm run prepare:hachidori`, then `npm run tauri dev`. Check that the extension loads, that the chip reaches *linked* with the browser's Hachidori sharing (through Gromit's relay, then again with Anki open), that pop-ups appear on vertical text, and that link buttons open in the browser. To drive it through CDP, run with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`: Tauri passes WebView2 arguments of its own, which makes WebView2 ignore that variable, so Gromit adds it to them (`browser_args` in `lib.rs`). `.github/workflows/windows-e2e.yml` does this on a GitHub Windows runner.
 2. **Anki detection** with the newer Anki launcher (`pythonw.exe -m aqt`).
 3. **The CSP in WebView2** with Hachidori's pop-up frames (`chrome-extension:` is allowed in `frame-src`, `img-src`, `font-src` and `style-src`).
 4. **Claude Code** from an npm install (`claude.cmd`) under a profile path with spaces.

@@ -226,6 +226,20 @@ try {
     45_000,
   );
   check("book from the command line opens in the reader", opened, opened);
+  if (!opened) {
+    report.libraryState = await main
+      .evaluate(`JSON.stringify({ url: location.href, errors: document.querySelector(".errors")?.innerText ?? null, books: document.querySelectorAll(".grid .book").length })`)
+      .catch((e) => String(e));
+    report.consoleSoFar = main.events
+      .filter((e) => e.method === "Runtime.consoleAPICalled" || e.method === "Runtime.exceptionThrown")
+      .map((e) => e.params.exceptionDetails?.exception?.description ?? `${e.params.type}: ${e.params.args?.map((a) => a.value ?? a.description).join(" ")}`)
+      .slice(0, 20);
+    console.log(report.libraryState, report.consoleSoFar);
+    // Open it directly, to go on with the rest.
+    const book = (await call("list_books"))[0];
+    if (book) await go(`/read?id=${encodeURIComponent(book.id)}`);
+    await until(() => main.evaluate(`document.querySelector(".content")?.textContent.length > 100`), 30_000);
+  }
   await sleep(2500);
   const vertical = await main.evaluate(`getComputedStyle(document.querySelector(".content")).writingMode`).catch(() => null);
   check("vertical text", vertical === "vertical-rl", vertical);
@@ -242,8 +256,10 @@ try {
   check("window title names the book (for Tidepool)", /羅生門/.test(title), `${title} · process ${path.basename(exe)}`, false);
 
   // Hachidori: the extension, its engine page and its content script.
-  const extTargets = (await targets()).filter((t) => t.url.startsWith(`chrome-extension://${HACHIDORI_ID}/`));
-  check("Hachidori's pages and worker are running", extTargets.length > 0, extTargets.map((t) => `${t.type} ${t.url.replace(`chrome-extension://${HACHIDORI_ID}/`, "")}`));
+  const all = await targets();
+  report.targets = all.map((t) => ({ type: t.type, url: t.url, title: t.title }));
+  const extTargets = all.filter((t) => t.url.startsWith(`chrome-extension://${HACHIDORI_ID}/`));
+  check("Hachidori's pages and worker are running", extTargets.length > 0, extTargets.length ? extTargets.map((t) => `${t.type} ${t.url.replace(`chrome-extension://${HACHIDORI_ID}/`, "")} "${t.title}"`) : all.map((t) => `${t.type} ${t.url}`));
   const status = await until(async () => {
     const info = await invoke("hachidori_info");
     return info?.status && info.status.state !== "starting" ? info : null;
