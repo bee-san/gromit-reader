@@ -290,7 +290,7 @@ mod tests {
 
     #[test]
     fn reads_mokuro_folder_volumes_and_nothing_else() {
-        let root = std::env::temp_dir().join(format!("gromit-mokuro-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("gromit-mokuro-folder-{}", std::process::id()));
         let dir = root.join("vol");
         std::fs::create_dir_all(dir.join("pages")).unwrap();
         std::fs::write(dir.join("pages/001.jpg"), b"page one").unwrap();
