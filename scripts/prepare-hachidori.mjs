@@ -16,7 +16,8 @@
 //      they survive updates.
 //   3. Turns on Hachidori's overlay mode, its contract for apps that embed it
 //      (docs/overlay-mode.md in Hachidori): no first-run tab, no hosting, and
-//      outside links handed to the app.
+//      outside links handed to the app. Linked browsers see it as "Gromit
+//      Reader", not the name overlay mode gives it (GSM's).
 //   4. Copies in src-tauri/hachidori-addon/gromit/, our engine host page.
 //   5. Writes src-tauri/hachidori.json, which tells the app the ID and version.
 
@@ -46,6 +47,9 @@ const cacheDir = path.join(root, "node_modules", ".cache", "gromit-hachidori");
 
 const OVERLAY_OFF = "export const OVERLAY_MODE = false;";
 const OVERLAY_ON = "export const OVERLAY_MODE = true;";
+const SHARING_FILE = "background-sharing.js";
+const GSM_NAME = '"GameSentenceMiner overlay"';
+const GROMIT_NAME = '"Gromit Reader"';
 
 function fail(message) {
   console.error(`prepare-hachidori: ${message}`);
@@ -207,6 +211,11 @@ async function main() {
     if (!overlay.includes(OVERLAY_OFF)) fail(`overlay-mode.js no longer contains "${OVERLAY_OFF}"`);
     files.set("overlay-mode.js", Buffer.from(overlay.replace(OVERLAY_OFF, OVERLAY_ON)));
   }
+  // In overlay mode Hachidori introduces itself to the browser it links to by
+  // GSM's name; here it's Gromit Reader.
+  const sharing = files.get(SHARING_FILE)?.toString("utf8");
+  if (sharing?.includes(GSM_NAME)) files.set(SHARING_FILE, Buffer.from(sharing.replaceAll(GSM_NAME, GROMIT_NAME)));
+  else console.warn(`${SHARING_FILE} no longer names the overlay "${JSON.parse(GSM_NAME)}"; linked browsers may see another name`);
 
   for (const [name, bytes] of await readFolder(addonDir)) files.set(`gromit/${name}`, bytes);
 

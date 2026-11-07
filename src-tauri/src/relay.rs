@@ -47,9 +47,8 @@ struct State {
     connections: u64,
 }
 
-/// What the relay is doing, for Settings.
+/// What the relay is doing, for Settings ("Off", "Running", "Anki", "PortBusy").
 #[derive(Serialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
 pub enum RelayState {
     /// Turned off in Settings.
     Off,
@@ -505,6 +504,14 @@ mod tests {
         add("2055492159", &[("meta.json", r#"{"name":"Hachidori Relay","disabled":false}"#)]);
         assert!(relay_addon_in(&folders), "from AnkiWeb");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn states_reach_settings_by_their_names() {
+        // Settings (src/routes/settings) labels the relay by these exact names.
+        for (state, name) in [(RelayState::Off, "Off"), (RelayState::Running, "Running"), (RelayState::Anki, "Anki"), (RelayState::PortBusy, "PortBusy")] {
+            assert_eq!(serde_json::to_value(state).unwrap(), name);
+        }
     }
 
     #[test]

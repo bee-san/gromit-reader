@@ -316,6 +316,14 @@ try {
     check("Gromit's Hachidori links through the relay", joined && joined.origin === `chrome-extension://${HACHIDORI_ID}`, joined ?? "no link attempt in 45 s");
     const hello = await until(() => host.frames.find((f) => f.kind === "client-text"), 10_000, 250);
     check("…and speaks Hachidori's sharing protocol", hello, hello ? String(hello.text).slice(0, 160) : "nothing sent");
+    const name = (() => {
+      try {
+        return JSON.parse(hello.text).name;
+      } catch {
+        return null;
+      }
+    })();
+    check("…as Gromit Reader", name === "Gromit Reader", name);
     host.close();
   } catch (e) {
     check("a sharing Hachidori can connect to the relay", false, String(e));
