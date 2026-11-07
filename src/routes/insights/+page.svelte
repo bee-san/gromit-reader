@@ -929,4 +929,99 @@
       animation: none;
     }
   }
+
+  /* Teatime: knitted bars, a heatmap from milky to strong tea, cream tables.
+     The split-flap board stays: a railway departures board suits it. */
+  :global(:root[data-theme="teatime"]) {
+    .sub,
+    .label,
+    .value small,
+    .tsub,
+    .legend,
+    .axis,
+    .dname,
+    .month,
+    .legend-row,
+    .dmin,
+    .btext small,
+    .fin-grid small {
+      color: var(--tt-milky);
+    }
+    .tile {
+      background: var(--tt-custard);
+      border: 2px solid var(--tt-biscuit);
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.8), 0 3px 0 var(--tt-biscuit-deep), 0 10px 18px rgba(60, 30, 8, 0.18);
+    }
+    .key {
+      background: var(--tt-moss);
+    }
+    .grid {
+      background: rgba(90, 50, 20, 0.12);
+    }
+    .grid.base {
+      background: rgba(90, 50, 20, 0.35);
+    }
+    .col.hover {
+      background: rgba(233, 180, 76, 0.22);
+    }
+    .bar {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.1)), var(--tt-knit);
+    }
+    .stub {
+      border-color: rgba(90, 50, 20, 0.3);
+    }
+    .tip {
+      background: #fff8e8;
+      border: 2px solid var(--tt-biscuit);
+      box-shadow: 0 3px 0 var(--tt-biscuit-deep), 0 10px 20px rgba(60, 30, 8, 0.25);
+    }
+    table {
+      background: #fff8e8;
+      border: 2px solid var(--tt-dimple);
+    }
+    th {
+      background: var(--tt-oat);
+      color: var(--tt-label);
+    }
+    td {
+      border-bottom-color: var(--tt-dimple);
+    }
+    .cell {
+      border-color: rgba(255, 248, 230, 0.6);
+    }
+    .cell:focus-visible {
+      outline-color: var(--tt-tea);
+    }
+    .l0 {
+      background: #f3e6c8;
+      border-color: #e3d0a6;
+    }
+    .l1 {
+      background: #e6c99a;
+    }
+    .l2 {
+      background: #c99560;
+    }
+    .l3 {
+      background: #9c5b2e;
+    }
+    .l4 {
+      background: #5a3519;
+    }
+    .cell.future {
+      border-color: rgba(90, 50, 20, 0.18);
+    }
+    .err {
+      color: var(--tt-jam-deep);
+    }
+    .mini {
+      background: var(--tt-jam);
+    }
+    .finished {
+      background: #eef1d8;
+    }
+    .fin-grid div {
+      background: #fff8e8;
+    }
+  }
 </style>

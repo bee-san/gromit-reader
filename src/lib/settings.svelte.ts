@@ -4,6 +4,8 @@ import { i18n, type Lang } from "./i18n.svelte";
 /** Every setting, with its default. Values are stored as JSON in library.sqlite. */
 const DEFAULTS = {
   "ui.lang": "en" as Lang,
+  /** The look: a cosy British parlour, or Frutiger Aero (see theme.svelte.ts). */
+  "ui.theme": "teatime" as "teatime" | "aero",
   "reader.fontSize": 22,
   "reader.furigana": true,
   /** Link Gromit's Hachidori to the one in your browser, through Hachidori Relay. */

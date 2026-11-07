@@ -122,4 +122,13 @@
   .foot .exit {
     flex-basis: 100%;
   }
+
+  :global(:root[data-theme="teatime"]) {
+    .left {
+      color: var(--tt-milky);
+    }
+    .foot {
+      border-top: 2px dashed var(--tt-seam);
+    }
+  }
 </style>

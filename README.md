@@ -1,6 +1,6 @@
 # Gromit Reader
 
-A Japanese-first book reader for Windows, with a Frutiger Aero look. It has vertical text (縦書き), Hachidori pop-ups, a VN mode, manga with mokuro text or OCR (and the mokuro.moe catalog), Matcha-compatible stats and sync, Claude explanations, and a reading log for Tidepool.
+A Japanese-first book reader for Windows, with two looks: Teatime, a cosy British parlour of wallpaper, knitting and clay buttons, and Frutiger Aero (switch under Sync & settings › Look). It has vertical text (縦書き), Hachidori pop-ups, a VN mode, manga with mokuro text or OCR (and the mokuro.moe catalog), Matcha-compatible stats and sync, Claude explanations, and a reading log for Tidepool.
 
 ![Reading 吾輩は猫である in vertical text](docs/media/reader-vertical.png)
 

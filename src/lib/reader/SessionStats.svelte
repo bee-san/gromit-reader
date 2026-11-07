@@ -88,4 +88,21 @@
     font-size: 12px;
     color: #31506a;
   }
+
+  :global(:root[data-theme="teatime"]) {
+    .live {
+      background: radial-gradient(circle at 35% 30%, #f4fbe0, #7dae3e 50%, #3f611e);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+    }
+    .tile {
+      border-radius: 14px;
+      background: var(--tt-oat);
+      border: 0;
+      box-shadow: inset 0 2px 3px rgba(120, 80, 30, 0.18);
+    }
+    .tile span,
+    .tile small {
+      color: var(--tt-label);
+    }
+  }
 </style>

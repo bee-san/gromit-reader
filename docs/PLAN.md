@@ -69,6 +69,11 @@ Every designed screen, in English and Japanese:
 - **Highlights:** all or by book, colour filter, recolour, delete, Markdown export.
 - **Insights:** today, streak, week, best day, speed; the 26-week calendar; reading by book; devices; the last book finished.
 - **Sync & settings:** Hachidori and its relay, Anki, OCR (with the model download), Claude, Matcha, VN mode, Tidepool.
+- **Two looks** (Sync & settings › Look, the `ui.theme` setting):
+  - **Teatime**, the default: a parlour backdrop (`Parlour.svelte`), a knitted title bar, custard panels with a stitched seam, plasticine buttons, books on wooden shelves, and knitted progress bars. Fonts: Fraunces and Nunito, bundled; Japanese UI text uses the system fonts.
+  - **Aero**: the original sky and glass.
+  - `teatime.css` restyles the shared classes. Each component keeps its own Teatime rules in a `:global(:root[data-theme="teatime"]) { … }` block at the end of its styles, so Aero is untouched.
+  - Not themed yet: the manga reader's stage and VN mode, which keep the Aero look.
 
 The backend (`src-tauri/src/`):
 

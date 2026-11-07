@@ -85,6 +85,11 @@
       // Language & reading
       reading: "Language & reading",
       uiLanguage: "Interface language",
+      look: "Look",
+      lookTeatime: "Teatime",
+      lookTeatimeSub: "A cosy British parlour: wallpaper, knitting and clay buttons",
+      lookAero: "Aero",
+      lookAeroSub: "Sky, hills and glass",
       detected: "Book language and text direction are detected automatically",
       detectedSub: "Japanese, English and more · vertical or horizontal follows each book",
       goal: "Daily reading goal (minutes)",
@@ -211,6 +216,11 @@
       modelSub: "空欄ならClaude Codeの既定のモデル",
       reading: "言語と読書",
       uiLanguage: "表示言語",
+      look: "外観",
+      lookTeatime: "ティータイム",
+      lookTeatimeSub: "英国風のくつろいだ居間：壁紙、ニット、粘土のボタン",
+      lookAero: "Aero",
+      lookAeroSub: "空と丘、ガラス",
       detected: "本の言語と組み方向は自動で判定します",
       detectedSub: "日本語・英語など · 縦書きか横書きかは本ごとに従います",
       goal: "1日の読書目標（分）",
@@ -454,6 +464,18 @@
     </div>
 
     <div class="column">
+      <Section id="s-look" title={t.s.look} color="amber" icon="eye">
+        <Choice
+          name="ui-theme"
+          value={settings["ui.theme"]}
+          options={[
+            { value: "teatime", label: t.s.lookTeatime, sub: t.s.lookTeatimeSub },
+            { value: "aero", label: t.s.lookAero, sub: t.s.lookAeroSub },
+          ]}
+          onchange={(v) => setSetting("ui.theme", v)}
+        />
+      </Section>
+
       <Section id="s-reading" title={t.s.reading} color="amber" icon="glyphs">
         <fieldset>
           <legend class="eyebrow">{t.s.uiLanguage}</legend>
@@ -707,5 +729,20 @@
   input[type="range"] {
     width: 100%;
     height: 44px;
+  }
+
+  :global(:root[data-theme="teatime"]) {
+    .head p,
+    .device small {
+      color: var(--tt-milky);
+    }
+    .err {
+      color: var(--tt-jam-deep);
+    }
+    .num {
+      border-radius: 12px;
+      border: 2px solid #d6b77b;
+      background: #fff8e8;
+    }
   }
 </style>

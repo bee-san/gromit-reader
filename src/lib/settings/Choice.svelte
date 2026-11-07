@@ -61,4 +61,26 @@
     font-size: 12px;
     color: #31506a;
   }
+
+  :global(:root[data-theme="teatime"]) {
+    .choice {
+      border-radius: 14px;
+      background: var(--tt-oat);
+      border: 2px solid #d6b77b;
+    }
+    .choice:hover {
+      background: #f6e6c2;
+    }
+    .choice.on {
+      background: #f1dcae;
+      border-color: var(--tt-moss);
+      box-shadow: inset 0 2px 4px rgba(120, 80, 30, 0.2);
+    }
+    input {
+      accent-color: var(--tt-moss);
+    }
+    small {
+      color: var(--tt-milky);
+    }
+  }
 </style>

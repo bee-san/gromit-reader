@@ -1,12 +1,17 @@
 <script lang="ts">
+  import "@fontsource-variable/fraunces/full.css";
+  import "@fontsource-variable/nunito";
   import "$lib/aero.css";
+  import "$lib/teatime.css";
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { listen } from "@tauri-apps/api/event";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import Sky from "$lib/Sky.svelte";
+  import Parlour from "$lib/Parlour.svelte";
   import TitleBar from "$lib/TitleBar.svelte";
+  import { theme, applyTheme } from "$lib/theme.svelte";
   import { api } from "$lib/api";
   import { ui } from "$lib/ui.svelte";
   import { i18n } from "$lib/i18n.svelte";
@@ -27,6 +32,11 @@
   // The interface language decides the page's language too (for fonts and screen readers).
   $effect(() => {
     document.documentElement.lang = i18n.lang;
+  });
+
+  // Until settings load, the theme last used on this computer shows (theme.svelte.ts).
+  $effect(() => {
+    if (ready) applyTheme(settings["ui.theme"] === "aero" ? "aero" : "teatime");
   });
 
   /**
@@ -91,7 +101,7 @@
   });
 </script>
 
-<Sky />
+{#if theme.current === "teatime"}<Parlour />{:else}<Sky />{/if}
 <div class="shell">
   {#if !ui.focus}
     <TitleBar />
@@ -137,5 +147,15 @@
     position: relative;
     flex: 1;
     min-height: 0;
+  }
+
+  :global(:root[data-theme="teatime"]) {
+    .update {
+      border-radius: 18px;
+      background: var(--tt-custard);
+      border: 2px solid var(--tt-biscuit);
+      box-shadow: var(--tt-clay-shadow);
+      color: var(--tt-tea);
+    }
   }
 </style>

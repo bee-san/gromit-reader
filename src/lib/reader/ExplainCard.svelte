@@ -167,4 +167,21 @@
   .scene {
     align-self: flex-start;
   }
+
+  :global(:root[data-theme="teatime"]) {
+    small,
+    .loading {
+      color: var(--tt-milky);
+    }
+    blockquote {
+      background: #fff8e8;
+      border: 2px solid var(--tt-dimple);
+    }
+    .dots i {
+      background: var(--tt-jam);
+    }
+    .error {
+      color: var(--tt-jam-deep);
+    }
+  }
 </style>

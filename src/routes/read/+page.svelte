@@ -912,6 +912,7 @@
             min="0"
             max="1000"
             value={Math.round(progress * 1000)}
+            style:--p="{progress * 100}%"
             aria-label={rs.s.positionInBook}
             onchange={(e) => seek(Number(e.currentTarget.value) / 1000)}
           />
@@ -1450,5 +1451,115 @@
   .seekbar .left {
     font-size: 13px;
     color: #31506a;
+  }
+
+  /* Teatime: cream paper with a warm edge, a jam ribbon, and a knitted scarf
+     for the seek bar with a ball of yarn to drag. */
+  :global(:root[data-theme="teatime"]) {
+    .toolbar,
+    .seekbar {
+      isolation: isolate;
+      background: var(--tt-custard);
+      border: 2px solid var(--tt-biscuit);
+      box-shadow: var(--tt-clay-shadow);
+      backdrop-filter: none;
+    }
+    .toolbar {
+      padding: 8px 10px;
+    }
+    .seekbar {
+      position: relative;
+      padding: 6px 22px;
+    }
+    .toolbar::before,
+    .seekbar::before {
+      content: "";
+      position: absolute;
+      inset: 4px;
+      z-index: -1;
+      border: 2px dashed var(--tt-seam);
+      border-radius: 999px;
+      pointer-events: none;
+    }
+    .chapter,
+    .seekbar .left {
+      color: var(--tt-milky);
+    }
+    .chapter:hover {
+      color: var(--tt-jam);
+    }
+    .paper {
+      border-radius: 18px;
+      background: var(--tt-paper);
+      border: 2px solid #e5d0a4;
+      box-shadow: inset 0 0 70px rgba(190, 145, 80, 0.2), inset 0 2px 0 rgba(255, 255, 255, 0.9), 0 5px 0 #d9bd88,
+        0 22px 40px rgba(60, 32, 10, 0.32);
+    }
+    .reader.focus .paper {
+      border-radius: 0;
+      border: 0;
+      box-shadow: inset 0 0 120px rgba(190, 145, 80, 0.18);
+    }
+    .runhead,
+    .folio,
+    .pct-corner {
+      color: #8a6a48;
+    }
+    .ribbon {
+      top: -2px;
+      width: 20px;
+      height: 68px;
+      background: linear-gradient(180deg, #c9573f, #a63c2a);
+      filter: drop-shadow(0 2px 2px rgba(80, 20, 5, 0.35));
+    }
+    .flow :global(a[data-book-href]) {
+      color: var(--tt-jam);
+    }
+    .edge.left {
+      background: linear-gradient(90deg, rgba(150, 90, 40, 0.14), transparent);
+    }
+    .edge.right {
+      background: linear-gradient(270deg, rgba(150, 90, 40, 0.14), transparent);
+    }
+    .line {
+      height: 4px;
+      background: rgba(150, 100, 45, 0.15);
+    }
+    .line span {
+      background: var(--tt-scarf);
+    }
+    .loading {
+      background: rgba(252, 245, 227, 0.7);
+    }
+    .error {
+      color: var(--tt-jam-deep);
+    }
+    .seekbar .pct {
+      color: #4a2a12;
+    }
+    .seekbar input {
+      appearance: none;
+      height: 26px;
+      background: transparent;
+      cursor: pointer;
+    }
+    .seekbar input::-webkit-slider-runnable-track {
+      height: 12px;
+      border-radius: 999px;
+      background:
+        linear-gradient(90deg, transparent var(--p, 0%), var(--tt-dimple) var(--p, 0%)),
+        var(--tt-scarf);
+      box-shadow: inset 0 2px 3px rgba(110, 70, 25, 0.3);
+    }
+    .seekbar input::-webkit-slider-thumb {
+      appearance: none;
+      width: 24px;
+      height: 24px;
+      margin-top: -6px;
+      border: 0;
+      border-radius: 50%;
+      background: var(--tt-yarn) center / contain no-repeat;
+      filter: drop-shadow(0 2px 1px rgba(60, 30, 8, 0.35));
+    }
   }
 </style>

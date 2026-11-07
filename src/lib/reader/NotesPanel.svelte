@@ -268,4 +268,34 @@
     width: 16px;
     height: 16px;
   }
+
+  :global(:root[data-theme="teatime"]) {
+    textarea {
+      border: 2px solid #d6b77b;
+      background: #fff8e8;
+      box-shadow: inset 0 2px 3px rgba(110, 70, 25, 0.15);
+    }
+    .here {
+      color: var(--tt-tea);
+      background: var(--tt-oat);
+      border: 1.5px solid #d6b77b;
+    }
+    article {
+      background: #fff8e8;
+      border: 2px solid var(--tt-dimple);
+      box-shadow: none;
+    }
+    .excerpt {
+      color: var(--tt-tea);
+    }
+    .excerpt svg {
+      fill: var(--tt-jam);
+    }
+    .meta {
+      color: var(--tt-milky);
+    }
+    .place {
+      color: var(--tt-jam);
+    }
+  }
 </style>

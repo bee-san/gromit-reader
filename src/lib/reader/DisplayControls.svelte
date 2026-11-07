@@ -79,4 +79,10 @@
     stroke-width: 2;
     stroke-linejoin: round;
   }
+
+  :global(:root[data-theme="teatime"]) {
+    .mark svg {
+      stroke: var(--tt-tea);
+    }
+  }
 </style>

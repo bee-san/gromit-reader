@@ -67,4 +67,15 @@
     margin: 0;
     color: var(--ink-soft);
   }
+
+  :global(:root[data-theme="teatime"]) {
+    button:hover {
+      background: #f6e6c2;
+      border-color: transparent;
+    }
+    button[aria-current] {
+      background: #f1dcae;
+      border-color: var(--tt-moss);
+    }
+  }
 </style>

@@ -121,4 +121,16 @@
   .act:hover {
     background: rgba(10, 120, 200, 0.1);
   }
+
+  :global(:root[data-theme="teatime"]) {
+    .swatches {
+      border-right: 2px solid var(--tt-dimple);
+    }
+    .swatch[aria-pressed="true"] {
+      outline-color: var(--tt-tea);
+    }
+    .act:hover {
+      background: rgba(150, 100, 45, 0.14);
+    }
+  }
 </style>

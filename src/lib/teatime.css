@@ -1,0 +1,202 @@
+/* Teatime: Gromit Reader's cosy British look (<html data-theme="teatime">).
+   A terraced-house parlour behind everything (Parlour.svelte), a knitted title
+   bar, custard panels with a stitched seam, and plasticine buttons that squash
+   down when pressed. It layers over aero.css: the shared classes are restyled
+   here, and each component keeps its own Teatime rules in a
+   `:global(:root[data-theme="teatime"]) { … }` block at the end of its styles.
+   The design canvas is "Gromit Reader — Teatime theme" on claude.ai. */
+
+:root[data-theme="teatime"] {
+  /* The palette */
+  --tt-custard: #fcf2dc;
+  --tt-oat: #f3e2bc;
+  --tt-oat-edge: #c9a86e;
+  --tt-dimple: #ebd7ae;
+  --tt-biscuit: #e2c994;
+  --tt-biscuit-deep: #d3b67e;
+  --tt-ochre: #d7a356;
+  --tt-teak: #7a4a26;
+  --tt-teak-deep: #5a3519;
+  --tt-tea: #3b2615;
+  --tt-milky: #6e5236;
+  --tt-label: #5b3e22;
+  --tt-moss: #557a2c;
+  --tt-moss-deep: #34501a;
+  --tt-moss-ink: #4e6e24;
+  --tt-jam: #b8432f;
+  --tt-jam-deep: #6e2416;
+  --tt-mustard: #e9b44c;
+  --tt-mustard-deep: #a9791f;
+  --tt-cream-ink: #fff8e6;
+  --tt-paper: #fcf5e3;
+  --tt-seam: rgba(150, 105, 55, 0.42);
+
+  /* Clay: a light top edge, a soft inner shade, a ledge underneath and a cast shadow. */
+  --tt-clay-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.85), inset 0 -4px 8px rgba(150, 100, 45, 0.12),
+    0 4px 0 var(--tt-biscuit-deep), 0 14px 26px rgba(60, 30, 8, 0.24);
+  /* Knitted wool: a 12 × 10 tile of V stitches. */
+  --tt-knit: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='10'%3E%3Crect width='12' height='10' fill='%2334501A'/%3E%3Cellipse cx='3.4' cy='5' rx='2.6' ry='4.7' transform='rotate(-30 3.4 5)' fill='%235A7F30'/%3E%3Cellipse cx='8.6' cy='5' rx='2.6' ry='4.7' transform='rotate(30 8.6 5)' fill='%235A7F30'/%3E%3Cellipse cx='2.5' cy='3.6' rx='.9' ry='2.3' transform='rotate(-30 2.5 3.6)' fill='%2383A851' fill-opacity='.75'/%3E%3Cellipse cx='9.2' cy='3.6' rx='.9' ry='2.3' transform='rotate(30 9.2 3.6)' fill='%2383A851' fill-opacity='.75'/%3E%3C/svg%3E");
+  /* A knitted scarf: progress bars. */
+  --tt-scarf: repeating-linear-gradient(90deg, #b8432f 0 10px, #f6dfa2 10px 14px, #557a2c 14px 24px, #f6dfa2 24px 28px);
+  --tt-rib: repeating-linear-gradient(90deg, #34501a 0 3px, #5f8433 3px 7px);
+  /* A ball of mustard yarn: the handle on knitted progress bars. */
+  --tt-yarn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='8.6' fill='%23E9B44C' stroke='%239A6A12' stroke-width='1.5'/%3E%3Cpath d='M3.4 7.2C8 9.2 12 9 16.6 6M2.8 11.6C8 14 13 13.6 17.2 10.4M6.2 3.4C9 8 9 13 7.2 17.6' fill='none' stroke='%239A6A12' stroke-width='1.2'/%3E%3C/svg%3E");
+
+  /* Aero's tokens, in Teatime colours, for anything that uses them directly. */
+  --ink: var(--tt-tea);
+  --ink-soft: var(--tt-milky);
+  --accent: var(--tt-jam);
+  --glass: var(--tt-custard);
+  --glass-border: var(--tt-biscuit);
+  --glass-shadow: var(--tt-clay-shadow);
+  --bar: var(--tt-knit);
+  --gel-blue: linear-gradient(var(--tt-mustard), var(--tt-mustard));
+  --gel-green: linear-gradient(var(--tt-moss), var(--tt-moss));
+  --gel-red: linear-gradient(var(--tt-jam), var(--tt-jam));
+  --gel-silver: linear-gradient(var(--tt-oat), var(--tt-oat));
+  --paper: var(--tt-paper);
+  --paper-ink: #2a1c10;
+  --ui: "Nunito Variable", "Segoe UI", "Yu Gothic UI", "Meiryo UI", "Noto Sans JP", system-ui, sans-serif;
+  --round: "Fraunces Variable", Georgia, "Yu Gothic UI", "Meiryo UI", serif;
+
+  /* Fraunces at its softest and wonkiest; other fonts ignore these axes. */
+  font-variation-settings: "SOFT" 100, "WONK" 1;
+  accent-color: var(--tt-moss);
+  scrollbar-color: #a87444 rgba(90, 50, 20, 0.12);
+}
+
+:root[data-theme="teatime"] body {
+  background: var(--tt-ochre);
+}
+
+:root[data-theme="teatime"] ::selection {
+  background: rgba(233, 180, 76, 0.5);
+}
+
+/* Headings are Fraunces unless a screen says otherwise (book titles stay in their own fonts). */
+:where(:root[data-theme="teatime"]) :where(h1, h2):not(.eyebrow) {
+  font-family: var(--round);
+  font-weight: 800;
+}
+
+/* Panels: custard, a biscuit edge and a stitched seam 6px in. */
+:root[data-theme="teatime"] :is(.glass, .panel) {
+  background: var(--tt-custard);
+  border: 2px solid var(--tt-biscuit);
+  border-radius: 22px;
+  box-shadow: var(--tt-clay-shadow);
+  backdrop-filter: none;
+}
+:where(:root[data-theme="teatime"]) :is(.glass, .panel) {
+  position: relative;
+  isolation: isolate;
+}
+:root[data-theme="teatime"] :is(.glass, .panel)::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  z-index: -1;
+  border: 2px dashed var(--tt-seam);
+  border-radius: 16px;
+  pointer-events: none;
+}
+
+/* Buttons: plasticine pills with a ledge that squashes when pressed. */
+:root[data-theme="teatime"] .gel {
+  --clay: var(--tt-mustard);
+  --clay-edge: var(--tt-mustard-deep);
+  color: var(--tt-tea);
+  background: var(--clay);
+  border: 2px solid var(--clay-edge);
+  font-weight: 800;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.42), inset 0 -3px 0 rgba(0, 0, 0, 0.08), 0 3px 0 var(--clay-edge),
+    0 6px 10px rgba(60, 30, 8, 0.18);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
+}
+:root[data-theme="teatime"] .gel:hover {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+:root[data-theme="teatime"] .gel:active {
+  filter: none;
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.14), 0 1px 0 var(--clay-edge);
+}
+:root[data-theme="teatime"] .gel:disabled {
+  transform: none;
+  filter: none;
+}
+:root[data-theme="teatime"] .gel.green {
+  --clay: var(--tt-moss);
+  --clay-edge: var(--tt-moss-deep);
+  color: var(--tt-cream-ink);
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+}
+:root[data-theme="teatime"] :is(.gel.silver, .gel.toggle) {
+  --clay: var(--tt-oat);
+  --clay-edge: var(--tt-oat-edge);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), inset 0 -3px 0 rgba(0, 0, 0, 0.05), 0 3px 0 var(--clay-edge),
+    0 6px 10px rgba(60, 30, 8, 0.14);
+}
+:root[data-theme="teatime"] .gel.toggle[aria-pressed="true"] {
+  --clay: var(--tt-moss);
+  --clay-edge: var(--tt-moss-deep);
+  color: var(--tt-cream-ink);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.2), 0 1px 0 var(--clay-edge);
+  transform: translateY(1px);
+}
+
+/* A group of buttons in one pill sits in a dimple. */
+:root[data-theme="teatime"] .seg {
+  background: var(--tt-dimple);
+  border: 0;
+  box-shadow: inset 0 2px 3px rgba(110, 70, 25, 0.3);
+}
+:root[data-theme="teatime"] .seg .gel {
+  box-shadow: none;
+  transform: none;
+}
+:root[data-theme="teatime"] .seg .gel:not([aria-pressed="true"]) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--tt-tea);
+}
+
+:root[data-theme="teatime"] .chip {
+  background: var(--tt-oat);
+  border: 1.5px solid #d6b77b;
+  color: var(--tt-label);
+  font-weight: 800;
+}
+:root[data-theme="teatime"] .chip .dot {
+  background: radial-gradient(circle at 35% 30%, #f4fbe0, #7dae3e 50%, #3f611e);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+}
+:root[data-theme="teatime"] .chip .dot.off {
+  background: radial-gradient(circle at 35% 30%, #fff6d6, #e9b44c 50%, #9a6a12);
+}
+
+:root[data-theme="teatime"] .eyebrow {
+  font-weight: 800;
+  color: var(--tt-moss-ink);
+}
+
+/* Sliding panels (notes, reader settings). */
+:root[data-theme="teatime"] .sheet {
+  background: var(--tt-custard);
+  border: 2px solid var(--tt-biscuit);
+  box-shadow: 0 4px 0 var(--tt-biscuit-deep), 0 24px 50px rgba(60, 30, 8, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.85);
+  backdrop-filter: none;
+}
+:root[data-theme="teatime"] .icon-btn {
+  color: var(--tt-milky);
+}
+:root[data-theme="teatime"] .icon-btn:hover {
+  background: rgba(150, 100, 45, 0.14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="teatime"] .gel:is(:hover, :active) {
+    transform: none;
+  }
+}

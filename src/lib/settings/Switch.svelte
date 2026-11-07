@@ -78,4 +78,29 @@
     font-size: 12px;
     color: #31506a;
   }
+
+  /* Teatime: a dimple that fills with ribbed knitting, and a cream button. */
+  :global(:root[data-theme="teatime"]) {
+    .track {
+      width: 48px;
+      height: 26px;
+      background: var(--tt-dimple);
+      border: 2px solid #d6b77b;
+      box-shadow: inset 0 2px 3px rgba(110, 70, 25, 0.3);
+    }
+    input:checked + .track {
+      background: var(--tt-rib);
+      border-color: var(--tt-moss-deep);
+    }
+    .knob {
+      background: #fff4da;
+      box-shadow: 0 2px 0 rgba(60, 30, 8, 0.3);
+    }
+    input:checked + .track .knob {
+      left: 22px;
+    }
+    small {
+      color: var(--tt-milky);
+    }
+  }
 </style>

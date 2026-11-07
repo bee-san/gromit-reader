@@ -14,6 +14,7 @@
   import Page from "$lib/Page.svelte";
   import { queuePdfOcr } from "$lib/manga/ocrQueue";
   import Icon from "$lib/Icon.svelte";
+  import { theme } from "$lib/theme.svelte";
 
   type Shelf = "all" | "reading" | "ja" | "en" | "manga" | "finished";
 
@@ -281,6 +282,32 @@
 
       <section class="card today glass" aria-labelledby="today-title">
         <h2 id="today-title" class="eyebrow">{tr.s.today}</h2>
+        {#if theme.current === "teatime"}
+          <!-- A cup of tea seen from above: the rim fills up towards the goal. -->
+          <svg class="ring cup-ring" viewBox="0 0 172 160" role="img" aria-label={tr.s.todayAria(todayMin, goal)}>
+            <circle cx="80" cy="80" r="74" fill="#f6e7c6" stroke="#d6b77b" stroke-width="2.5" />
+            <circle cx="80" cy="80" r="62" fill="none" stroke="#e8d2a2" stroke-width="2" />
+            <path d="M126 66h28a14 14 0 0 1 0 28h-28" fill="#fff8e8" stroke="#7a4a26" stroke-width="3" />
+            <path d="M130 74h24a6 6 0 0 1 0 12h-24" fill="#f6e7c6" stroke="#7a4a26" stroke-width="2.5" />
+            <circle cx="80" cy="80" r="55" fill="#fff8e8" stroke="#7a4a26" stroke-width="3" />
+            <circle cx="80" cy="80" r="44" fill="none" stroke="#ebd7ae" stroke-width="10" />
+            <circle
+              cx="80"
+              cy="80"
+              r="44"
+              fill="none"
+              stroke="#557a2c"
+              stroke-width="10"
+              stroke-linecap="round"
+              transform="rotate(-90 80 80)"
+              stroke-dasharray="{Math.min(1, todayMin / goal) * 276.5} 277"
+            />
+            <circle cx="80" cy="80" r="35" fill="#a0623a" />
+            <path d="M60 76C64 64 86 61 96 71" fill="none" stroke="#f6dfa2" stroke-width="3" stroke-linecap="round" opacity="0.45" />
+            <text x="80" y="87" text-anchor="middle" class="ring-num">{todayMin}</text>
+            <text x="80" y="103" text-anchor="middle" class="ring-of">{tr.s.ofGoal(goal)}</text>
+          </svg>
+        {:else}
         <svg class="ring" viewBox="0 0 120 120" role="img" aria-label={tr.s.todayAria(todayMin, goal)}>
           <defs>
             <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
@@ -304,6 +331,7 @@
           <text x="60" y="62" text-anchor="middle" class="ring-num">{todayMin}</text>
           <text x="60" y="80" text-anchor="middle" class="ring-of">{tr.s.ofGoal(goal)}</text>
         </svg>
+        {/if}
         <span class="fact"><Icon name="flame" size={16} stroke="#c46f05" /><b>{tr.s.dayStreak(run.days)}</b></span>
         <span class="fact"><Icon name="calendar" size={16} stroke="#0a6eb0" />{tr.s.minThisWeek(weekMin)}</span>
         <a class="soft-link" href="/insights">{tr.s.openInsights}</a>
@@ -343,7 +371,20 @@
 
     {#if loaded && books.length === 0}
       <div class="empty">
-        <div class="drop-orb" aria-hidden="true"></div>
+        {#if theme.current === "teatime"}
+          <svg class="empty-cup" viewBox="0 0 32 32" aria-hidden="true">
+            <path class="steam" d="M12 9c-2-2.5 2-3.5 0-6" />
+            <path class="steam late" d="M18 9c-2-2.5 2-3.5 0-6" />
+            <ellipse cx="15" cy="27.5" rx="12.5" ry="3" fill="#f3e3bf" stroke="#4a2a12" stroke-width="1" />
+            <path d="M25 15c4.5 0 4.5 6.5-1 6.5" fill="none" stroke="#4a2a12" stroke-width="2.2" />
+            <path d="M25 15c4.5 0 4.5 6.5-1 6.5" fill="none" stroke="#fff8e8" stroke-width="1" />
+            <path d="M4.5 12.5h21v4a10.5 9.5 0 0 1-21 0z" fill="#fff8e8" stroke="#4a2a12" stroke-width="1" />
+            <path d="M4.8 17h20.4" stroke="#b8432f" stroke-width="2" />
+            <ellipse cx="15" cy="12.5" rx="10.5" ry="1.9" fill="#9c5b2e" stroke="#4a2a12" stroke-width="0.9" />
+          </svg>
+        {:else}
+          <div class="drop-orb" aria-hidden="true"></div>
+        {/if}
         <h3>{tr.s.emptyTitle}</h3>
         <p>{tr.s.emptyBody}</p>
         <p class="small">{tr.s.emptyHint}</p>
@@ -371,6 +412,7 @@
                 </span>
                 {#if primaryLanguage(b.language) === "en"}<span class="badge en">EN</span>{/if}
               </span>
+              <span class="plank" aria-hidden="true"></span>
               <span class="title" lang={b.language}>{b.title}</span>
               <span class="author" lang={b.language}>{b.author || " "}</span>
               {#if b.finishedAt}
@@ -923,5 +965,244 @@
     font-size: 20px;
     font-weight: 800;
     color: #063f6b;
+  }
+
+  /* Teatime: books stand on wooden shelves; the daily goal is a cup of tea. */
+  .plank {
+    display: none;
+  }
+  .empty-cup {
+    width: 96px;
+    height: 96px;
+    overflow: visible;
+  }
+  .steam {
+    fill: none;
+    stroke: #b9a07a;
+    stroke-width: 1.4;
+    stroke-linecap: round;
+    animation: steam 3.2s ease-in-out infinite;
+  }
+  .steam.late {
+    animation-delay: 1.5s;
+  }
+  @keyframes steam {
+    0% {
+      transform: translateY(3px);
+      opacity: 0;
+    }
+    40% {
+      opacity: 0.9;
+    }
+    100% {
+      transform: translateY(-5px);
+      opacity: 0;
+    }
+  }
+  :global(:root[data-theme="teatime"]) {
+    .cover.big {
+      /* Chrome won't take "none" here; "initial" turns the reflection off. */
+      -webkit-box-reflect: initial;
+    }
+    .errors {
+      border-color: #e3a08f;
+      color: var(--tt-jam-deep);
+    }
+    .author,
+    .where,
+    .also-text small,
+    .count,
+    figcaption {
+      color: var(--tt-milky);
+    }
+    .cover {
+      border-radius: 3px 9px 9px 3px;
+      background: var(--tt-jam);
+      box-shadow: 0 10px 14px rgba(40, 20, 5, 0.35);
+    }
+    .cover .sheen {
+      background:
+        linear-gradient(90deg, rgba(0, 0, 0, 0.22) 0 7%, rgba(255, 255, 255, 0.14) 7% 8.5%, transparent 8.5%),
+        linear-gradient(118deg, rgba(255, 255, 255, 0.22) 0%, transparent 38%);
+    }
+    .plain {
+      top: 9%;
+      right: 11%;
+      bottom: auto;
+      left: auto;
+      max-height: 82%;
+      padding: 8px 5px;
+      background: #fff4da;
+      border: 2px solid var(--tt-mustard);
+      border-radius: 3px;
+      font-size: 14px;
+      color: var(--tt-tea);
+    }
+    .plain:not(.vertical) {
+      left: 16%;
+      right: 9%;
+      padding: 10px 8px;
+      text-align: center;
+    }
+    .cover.small .plain {
+      display: none;
+    }
+    .cover.big {
+      rotate: -2.5deg;
+      box-shadow: 0 4px 0 rgba(0, 0, 0, 0.22), 0 16px 22px rgba(40, 20, 5, 0.38);
+    }
+    .hero-cover {
+      margin-bottom: 8px;
+    }
+    .bar {
+      height: 14px;
+      background: var(--tt-dimple);
+      border: 0;
+      box-shadow: inset 0 2px 3px rgba(110, 70, 25, 0.3);
+    }
+    .bar span {
+      border-radius: 999px;
+      background: var(--tt-scarf);
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.3), inset 0 -2px 0 rgba(0, 0, 0, 0.15);
+    }
+    .bar span::after {
+      display: none;
+    }
+    .dev {
+      background: var(--tt-oat);
+      border: 1.5px solid #d6b77b;
+      color: var(--tt-label);
+      font-weight: 800;
+    }
+    .dev.top {
+      background: var(--tt-moss);
+      border-color: var(--tt-moss-deep);
+      color: var(--tt-cream-ink);
+    }
+    .also-row:hover,
+    .menu button:hover {
+      background: #f6e6c2;
+    }
+    .cup-ring {
+      width: 160px;
+      height: 150px;
+    }
+    .cup-ring .ring-num {
+      fill: #fff4da;
+      font-size: 30px;
+    }
+    .cup-ring .ring-of {
+      fill: #f6dfa2;
+      font-size: 11.5px;
+      font-weight: 800;
+    }
+    .soft-link {
+      border-radius: 999px;
+      background: var(--tt-oat);
+      border: 2px solid var(--tt-oat-edge);
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 3px 0 var(--tt-oat-edge);
+    }
+    figure {
+      background: #fff8e8;
+      border: 2px solid var(--tt-dimple);
+    }
+    figcaption a {
+      color: var(--tt-jam);
+    }
+    .tab {
+      border-radius: 999px;
+      font-weight: 800;
+      background: var(--tt-oat);
+      border: 2px solid #d6b77b;
+    }
+    .tab[aria-pressed="true"] {
+      color: var(--tt-cream-ink);
+      background: var(--tt-moss);
+      border-color: var(--tt-moss-deep);
+      box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.2);
+    }
+    .grid {
+      gap: 30px 18px;
+      padding: 0 9px;
+    }
+    .book:hover {
+      transform: none;
+    }
+    .cover-wrap {
+      margin: 0 8px;
+      transition: transform 0.25s ease;
+    }
+    .item:nth-child(3n + 1) .cover-wrap {
+      rotate: -1deg;
+    }
+    .item:nth-child(3n + 2) .cover-wrap {
+      rotate: 0.8deg;
+    }
+    .book:hover .cover-wrap {
+      transform: translateY(-6px) rotate(-1.5deg);
+    }
+    .item:nth-child(6n + 2) .cover {
+      background: #5a3519;
+    }
+    .item:nth-child(6n + 3) .cover {
+      background: #2e3a5c;
+    }
+    .item:nth-child(6n + 4) .cover {
+      background: var(--tt-mustard);
+    }
+    .item:nth-child(6n + 5) .cover {
+      background: var(--tt-moss);
+    }
+    .item:nth-child(6n) .cover {
+      background: #8fb3aa;
+    }
+    .plank {
+      display: block;
+      height: 16px;
+      margin: 0 -9px 8px;
+      background: linear-gradient(180deg, #c9905a 0 5px, #93592f 5px 12px, #6b3d1e 12px 16px);
+      box-shadow: 0 10px 12px -7px rgba(40, 20, 5, 0.6);
+    }
+    .badge {
+      color: var(--tt-label);
+      background: var(--tt-oat);
+      border: 1.5px solid #d6b77b;
+      font-weight: 800;
+    }
+    .badge.ocr {
+      color: var(--tt-cream-ink);
+      background: var(--tt-moss);
+      border-color: var(--tt-moss-deep);
+    }
+    .track {
+      height: 8px;
+      background: var(--tt-dimple);
+      box-shadow: inset 0 1px 2px rgba(110, 70, 25, 0.3);
+    }
+    .track span {
+      background: repeating-linear-gradient(90deg, #b8432f 0 6px, #f6dfa2 6px 8px, #557a2c 8px 14px, #f6dfa2 14px 16px);
+    }
+    .prog b {
+      color: var(--tt-label);
+    }
+    .done {
+      color: var(--tt-moss-ink);
+    }
+    .done :global(svg) {
+      stroke: var(--tt-moss-ink);
+    }
+    .more {
+      background: var(--tt-oat);
+      border: 2px solid var(--tt-oat-edge);
+    }
+    .menu .danger {
+      color: var(--tt-jam);
+    }
+    .dropzone {
+      background: rgba(90, 50, 20, 0.3);
+    }
+    .dropzone .glass {
+      color: #4a2a12;
+    }
   }
 </style>

@@ -141,4 +141,75 @@
     padding: 0;
     margin-bottom: 8px;
   }
+
+  /* Teatime: a stitched custard card, cream fields and clay banners. */
+  :global(:root[data-theme="teatime"]) {
+    .card {
+      position: relative;
+      isolation: isolate;
+      border-radius: 22px;
+      background: var(--tt-custard);
+      border: 2px solid var(--tt-biscuit);
+      box-shadow: var(--tt-clay-shadow);
+      backdrop-filter: none;
+    }
+    .card::before {
+      content: "";
+      position: absolute;
+      inset: 5px;
+      z-index: -1;
+      border: 2px dashed var(--tt-seam);
+      border-radius: 16px;
+      pointer-events: none;
+    }
+    h2 {
+      font-family: var(--round);
+      font-size: 21px;
+      font-weight: 800;
+      color: #4a2a12;
+    }
+    .card :global(.divider) {
+      border-top: 2px dashed var(--tt-seam);
+    }
+    .card :global(.banner) {
+      border-radius: 14px;
+      background: #eef1d8;
+      border: 2px solid #b7c98a;
+    }
+    .card :global(.banner.warn) {
+      background: #fbefcf;
+      border-color: #e2c27a;
+    }
+    .card :global(.banner b) {
+      color: #2f4716;
+    }
+    .card :global(.banner.warn b) {
+      color: #5a3d00;
+    }
+    .card :global(.banner small) {
+      color: #455a2a;
+    }
+    .card :global(.field input:not([type="range"])),
+    .card :global(.field select) {
+      border-radius: 12px;
+      border: 2px solid #d6b77b;
+      background: #fff8e8;
+      box-shadow: inset 0 2px 3px rgba(110, 70, 25, 0.15);
+    }
+    .card :global(.field input[readonly]) {
+      background: var(--tt-oat);
+      color: var(--tt-milky);
+    }
+    .card :global(.hint) {
+      color: var(--tt-milky);
+    }
+    .card :global(.led) {
+      background: radial-gradient(circle at 35% 30%, #f4fbe0, #7dae3e 50%, #3f611e);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+    }
+    .card :global(.led.stale) {
+      background: radial-gradient(circle at 35% 30%, #fff6d6, #e9b44c 50%, #9a6a12);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+    }
+  }
 </style>

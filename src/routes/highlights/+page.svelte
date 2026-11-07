@@ -428,4 +428,44 @@
   .error {
     color: #7a1f0c;
   }
+
+  :global(:root[data-theme="teatime"]) {
+    .count,
+    .meta {
+      color: var(--tt-milky);
+    }
+    .colors {
+      background: var(--tt-dimple);
+      border: 0;
+      box-shadow: inset 0 2px 3px rgba(110, 70, 25, 0.3);
+    }
+    .color-btn[aria-pressed="true"] {
+      background: var(--tt-custard);
+      box-shadow: inset 0 0 0 2px var(--tt-moss);
+    }
+    .item {
+      background: var(--tt-custard);
+      border: 2px solid var(--tt-biscuit);
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.8), 0 3px 0 var(--tt-biscuit-deep), 0 8px 14px rgba(60, 30, 8, 0.16);
+    }
+    .item.soft {
+      background: rgba(252, 242, 220, 0.75);
+    }
+    .excerpt {
+      color: var(--tt-tea);
+    }
+    .dot[aria-pressed="true"] {
+      outline-color: var(--tt-tea);
+    }
+    .open {
+      color: var(--tt-jam);
+    }
+    .orb-big {
+      background: radial-gradient(circle at 35% 28%, #ffe6a8 0%, #e9b44c 55%, #a9791f 100%);
+      border: 2px solid #8a5f12;
+    }
+    .error {
+      color: var(--tt-jam-deep);
+    }
+  }
 </style>

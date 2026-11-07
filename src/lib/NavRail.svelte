@@ -387,4 +387,61 @@
       flex-direction: row;
     }
   }
+
+  :global(:root[data-theme="teatime"]) {
+    .rail {
+      padding: 14px;
+    }
+    .links a {
+      border-width: 2px;
+      border-radius: 14px;
+      font-weight: 700;
+    }
+    .links a:hover,
+    .recent:hover {
+      background: #f6e6c2;
+      border-color: transparent;
+    }
+    .links a[aria-current="page"] {
+      font-weight: 800;
+      background: #f1dcae;
+      border-color: #d6b77b;
+      box-shadow: inset 0 2px 4px rgba(120, 80, 30, 0.22);
+    }
+    .mini,
+    .cover-link {
+      background: var(--tt-jam);
+      box-shadow: inset 3px 0 0 rgba(0, 0, 0, 0.22), 0 2px 3px rgba(40, 20, 5, 0.3);
+    }
+    .divider {
+      background: var(--tt-biscuit);
+      height: 2px;
+    }
+    .text small,
+    .quiet {
+      color: var(--tt-milky);
+    }
+    .error {
+      color: var(--tt-jam-deep);
+    }
+    .box {
+      background: rgba(243, 226, 188, 0.55);
+      border: 2px solid var(--tt-biscuit);
+      border-radius: 16px;
+    }
+    .row :global(svg) {
+      stroke: var(--tt-tea);
+    }
+    .led.good {
+      background: radial-gradient(circle at 35% 30%, #f4fbe0, #7dae3e 50%, #3f611e);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+    }
+    .led.wait {
+      background: radial-gradient(circle at 35% 30%, #fff6d6, #e9b44c 50%, #9a6a12);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+    }
+    .led.bad {
+      background: radial-gradient(circle at 35% 30%, #f8c8bb, #b8432f 50%, #6e2416);
+    }
+  }
 </style>

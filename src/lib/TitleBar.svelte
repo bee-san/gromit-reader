@@ -5,6 +5,7 @@
   import { settings, setSetting } from "$lib/settings.svelte";
   import { status, syncConfigured } from "$lib/status.svelte";
   import Icon from "$lib/Icon.svelte";
+  import { theme } from "$lib/theme.svelte";
 
   const win = getCurrentWindow();
   // Re-render "Synced 2 min ago" every half minute.
@@ -26,10 +27,22 @@
      anything marked data-tauri-drag-region; double-click maximises. -->
 <header class="titlebar" data-tauri-drag-region>
   <div class="brand" data-tauri-drag-region>
-    <span class="orb" aria-hidden="true">
-      <span class="gloss"></span>
-      <Icon name="book-open" size={19} stroke="#ffffff" />
-    </span>
+    {#if theme.current === "teatime"}
+      <svg class="cup" viewBox="0 0 32 32" aria-hidden="true">
+        <path class="steam" d="M12 9c-2-2.5 2-3.5 0-6" />
+        <path class="steam late" d="M18 9c-2-2.5 2-3.5 0-6" />
+        <ellipse cx="15" cy="27.5" rx="12.5" ry="3" fill="#f3e3bf" stroke="#4a2a12" stroke-width="1.4" />
+        <path d="M25 15c4.5 0 4.5 6.5-1 6.5" fill="none" stroke="#fff8e8" stroke-width="2.4" />
+        <path d="M4.5 12.5h21v4a10.5 9.5 0 0 1-21 0z" fill="#fff8e8" stroke="#4a2a12" stroke-width="1.4" />
+        <path d="M4.8 17h20.4" stroke="#b8432f" stroke-width="2.4" />
+        <ellipse cx="15" cy="12.5" rx="10.5" ry="1.9" fill="#9c5b2e" stroke="#4a2a12" stroke-width="1.2" />
+      </svg>
+    {:else}
+      <span class="orb" aria-hidden="true">
+        <span class="gloss"></span>
+        <Icon name="book-open" size={19} stroke="#ffffff" />
+      </span>
+    {/if}
     <b data-tauri-drag-region>{tr.s.appName}</b>
     {#if ui.title}<span class="doc" lang="ja" data-tauri-drag-region>— {ui.title}</span>{/if}
   </div>
@@ -255,5 +268,143 @@
   .cap.close svg {
     stroke: #ffffff;
     stroke-width: 1.8;
+  }
+
+  /* Teatime: a band of moss-green knitting with a ribbed hem. */
+  .cup {
+    flex: none;
+    width: 34px;
+    height: 34px;
+    overflow: visible;
+  }
+  .steam {
+    fill: none;
+    stroke: #fff4da;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    animation: steam 3.2s ease-in-out infinite;
+  }
+  .steam.late {
+    animation-delay: 1.5s;
+  }
+  @keyframes steam {
+    0% {
+      transform: translateY(3px);
+      opacity: 0;
+    }
+    40% {
+      opacity: 0.9;
+    }
+    100% {
+      transform: translateY(-5px);
+      opacity: 0;
+    }
+  }
+  :global(:root[data-theme="teatime"]) {
+    .titlebar {
+      padding-bottom: 14px;
+      background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(0, 0, 0, 0.14)),
+        var(--tt-knit);
+      border-bottom: 0;
+      box-shadow: 0 4px 0 rgba(40, 24, 8, 0.28), 0 10px 20px rgba(40, 24, 8, 0.22);
+      backdrop-filter: none;
+    }
+    .titlebar::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 8px;
+      background: var(--tt-rib);
+      box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.2);
+      pointer-events: none;
+    }
+    .brand b {
+      font-size: 21px;
+      font-weight: 800;
+      color: #fff4da;
+      text-shadow: 0 2px 0 rgba(30, 20, 5, 0.4);
+    }
+    .doc {
+      color: #eaf0c8;
+      text-shadow: 0 1px 0 rgba(0, 0, 0, 0.3);
+    }
+    .search {
+      height: 38px;
+      border: 2px solid var(--tt-moss-deep);
+      background: #fff8e8;
+      box-shadow: inset 0 2px 3px rgba(60, 30, 10, 0.22);
+    }
+    .search :global(svg) {
+      stroke: var(--tt-milky);
+    }
+    .sync {
+      color: var(--tt-tea);
+      background: var(--tt-custard);
+      border: 2px solid var(--tt-moss-deep);
+      font-weight: 800;
+    }
+    .led {
+      background: radial-gradient(circle at 35% 30%, #f4fbe0, #7dae3e 50%, #3f611e);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+    }
+    .sync.error .led {
+      background: radial-gradient(circle at 35% 30%, #fff6d6, #e9b44c 50%, #9a6a12);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+    }
+    .lang {
+      background: rgba(25, 40, 8, 0.5);
+      box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.3);
+    }
+    .lang .gel:not([aria-pressed="true"]) {
+      color: #fff4da;
+    }
+    .lang .gel[aria-pressed="true"] {
+      --clay: #fff4da;
+      --clay-edge: #fff4da;
+      color: var(--tt-tea);
+    }
+    .caption {
+      align-self: center;
+      margin: 0 10px 0 0;
+      gap: 6px;
+    }
+    .cap {
+      height: 32px;
+      align-items: center;
+    }
+    .cap.min,
+    .cap.max {
+      width: 38px;
+    }
+    .cap.close {
+      width: 48px;
+    }
+    .cap span {
+      height: 28px;
+      border: 2px solid var(--tt-moss-deep);
+      border-radius: 9px;
+      background: var(--tt-oat);
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 2px 0 var(--tt-moss-deep);
+    }
+    .cap.close span {
+      border: 2px solid var(--tt-jam-deep);
+      border-radius: 9px;
+      background: var(--tt-jam);
+      box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.3), 0 2px 0 var(--tt-jam-deep);
+    }
+    .cap:active span {
+      transform: translateY(2px);
+      box-shadow: none;
+    }
+    .cap svg {
+      stroke: var(--tt-tea);
+      stroke-width: 1.8;
+    }
+    .cap.close svg {
+      stroke: #fff4da;
+    }
   }
 </style>
