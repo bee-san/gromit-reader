@@ -15,6 +15,8 @@ const DEFAULTS = {
   "anki.url": "http://127.0.0.1:8765",
   /** Where "Attach page to card" puts the picture (Lapis calls it Picture). */
   "anki.pictureField": "Picture",
+  /** Manga mode: add the pages on screen to each card you mine there (found by Anki Beacon or by asking AnkiConnect). */
+  "anki.mineScreenshot": true,
   /** OCR scanned PDFs (no text layer) in the background when they're added. */
   "ocr.pdfOnImport": true,
   /** Manga and PDFs show two pages side by side, as a printed volume lies open. */

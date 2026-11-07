@@ -46,6 +46,7 @@ Screenshots are of public-domain books from [Aozora Bunko](https://www.aozora.gr
   - **OCR for everything else:** [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga), a 23 MB detector and recognizer fine-tuned on manga. It runs on your PC, about a page every 0.1 s, and is downloaded from Hugging Face the first time a page needs it.
   - Scanned PDFs are read in the background.
   - The text is an invisible layer, so Hachidori works on the page. "Attach page to card" adds the page to your last Anki card.
+  - **Cards you mine get the pages:** add a card with Hachidori while reading, and a picture of the pages on screen goes in its picture field, as [GameSentenceMiner](https://github.com/bpwhelan/GameSentenceMiner) does for games. Gromit checks AnkiConnect for new cards every couple of seconds; with the [Anki Beacon](https://github.com/bpwhelan/AnkiBeacon) add-on posting to `http://127.0.0.1:8772/anki/events`, it hears at once.
   - Music from the same folder as VN mode, from a button in the toolbar.
 - **Claude explanations.**
   - Explain a line's grammar, or the scene so far.

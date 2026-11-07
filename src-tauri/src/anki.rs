@@ -36,21 +36,30 @@ pub fn version(url: &str) -> Result<i64> {
         .ok_or_else(|| anyhow!("AnkiConnect gave no version"))
 }
 
-/// Adds a picture to the newest card added today, in `field`. Returns the note ID.
-pub fn attach_picture(url: &str, field: &str, file_name: &str, bytes: &[u8]) -> Result<i64> {
+/// The notes added today. A note's ID is when it was made, in Unix ms.
+pub fn notes_added_today(url: &str) -> Result<Vec<i64>> {
     let ids = invoke(url, "findNotes", json!({ "query": "added:1" }))?;
-    let newest = ids
-        .as_array()
-        .and_then(|a| a.iter().filter_map(Value::as_i64).max())
-        .ok_or_else(|| anyhow!("No card was added to Anki today. Add one with Hachidori first."))?;
+    Ok(ids.as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default())
+}
+
+/// Adds a picture to `field` of the note `note`, or else of the newest card
+/// added today. Returns the note ID.
+pub fn attach_picture(url: &str, field: &str, file_name: &str, bytes: &[u8], note: Option<i64>) -> Result<i64> {
+    let newest = match note {
+        Some(id) => id,
+        None => notes_added_today(url)?
+            .into_iter()
+            .max()
+            .ok_or_else(|| anyhow!("No card was added to Anki today. Add one with Hachidori first."))?,
+    };
     let info = invoke(url, "notesInfo", json!({ "notes": [newest] }))?;
     let fields = info
         .get(0)
         .and_then(|n| n.get("fields"))
-        .ok_or_else(|| anyhow!("AnkiConnect didn't describe the newest card"))?;
+        .ok_or_else(|| anyhow!("AnkiConnect didn't describe the card (was it deleted?)"))?;
     let current = fields
         .get(field)
-        .ok_or_else(|| anyhow!("The newest card's note type has no \"{field}\" field. Choose the picture field in Settings."))?
+        .ok_or_else(|| anyhow!("The card's note type has no \"{field}\" field. Choose the picture field in Settings."))?
         .get("value")
         .and_then(Value::as_str)
         .unwrap_or("");

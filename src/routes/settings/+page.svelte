@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
-  import { api, type JitenAccount, type OcrStatus, type RecsStatus } from "$lib/api";
+  import { api, type JitenAccount, type MiningStatus, type OcrStatus, type RecsStatus } from "$lib/api";
   import { ensureOcrModel, downloadPercent } from "$lib/manga/ocrModel";
   import { updates, checkForUpdates, installUpdate, loadVersion } from "$lib/updates.svelte";
   import { strings, i18n, ago } from "$lib/i18n.svelte";
@@ -55,6 +55,13 @@
       pictureField: "Picture field",
       pictureFieldSub: "Where “Attach page to card” puts the page or scene picture",
       ankiUrl: "AnkiConnect address",
+      mineShot: "Add the pages to cards you mine in Manga mode",
+      mineShotSub: "When you add a card with Hachidori while reading manga, a picture of the pages on screen goes in its picture field",
+      beaconOn: "Anki Beacon is connected, so new cards are noticed at once.",
+      beaconOff: "Gromit checks Anki for new cards every couple of seconds while you read manga. To skip the wait, install the Anki Beacon add-on and add this address to its note_added URLs.",
+      beaconError: (e: string) => `Can't listen for Anki Beacon: ${e}. Gromit checks Anki for new cards instead.`,
+      beaconAddress: "Address for Anki Beacon",
+      copy: "Copy",
       check: "Check",
       // OCR
       ocr: "OCR",
@@ -227,6 +234,13 @@
       pictureField: "画像フィールド",
       pictureFieldSub: "「ページをカードに追加」で画像を入れるフィールド",
       ankiUrl: "AnkiConnectのアドレス",
+      mineShot: "漫画モードで追加したカードにページを添付",
+      mineShotSub: "漫画を読みながらHachidoriでカードを追加すると、表示中のページの画像を画像フィールドに入れます",
+      beaconOn: "Anki Beaconに接続済みのため、新しいカードをすぐに検出します。",
+      beaconOff: "漫画を読んでいる間、数秒ごとにAnkiの新しいカードを確認します。待ち時間をなくすには、Anki Beaconアドオンを入れて、note_addedのURLにこのアドレスを追加してください。",
+      beaconError: (e: string) => `Anki Beaconを待ち受けできません：${e}。代わりにAnkiの新しいカードを確認します。`,
+      beaconAddress: "Anki Beacon用のアドレス",
+      copy: "コピー",
       check: "確認",
       ocr: "OCR",
       ocrBanner: "漫画とスキャンPDFの文字は自動で読み取ります",
@@ -358,6 +372,7 @@
 
   let claude = $state<{ available: boolean; version: string; detail: string } | null>(null);
   let relayState = $state<string>("Off");
+  let mining = $state<MiningStatus | null>(null);
   let ocr = $state<OcrStatus | null>(null);
 
   async function getOcrModel() {
@@ -509,7 +524,10 @@
     void loadJiten().then(() => {
       if (recs?.job.running) followRecs();
     });
-    const pollRelay = () => api.relayStatus().then((s) => (relayState = s)).catch(() => {});
+    const pollRelay = () => {
+      api.relayStatus().then((s) => (relayState = s)).catch(() => {});
+      api.miningStatus().then((s) => (mining = s)).catch(() => {});
+    };
     pollRelay();
     const timer = setInterval(() => {
       now = Date.now();
@@ -579,6 +597,20 @@
           </label>
         </div>
         <p class="hint">{t.s.pictureFieldSub}</p>
+        <Switch checked={settings["anki.mineScreenshot"]} label={t.s.mineShot} sub={t.s.mineShotSub} onchange={set("anki.mineScreenshot")} />
+        {#if settings["anki.mineScreenshot"] && mining}
+          {#if mining.beacon}
+            <p class="hint"><span class="led"></span> {t.s.beaconOn}</p>
+          {:else if mining.listenError}
+            <p class="hint">{t.s.beaconError(mining.listenError)}</p>
+          {:else}
+            <p class="hint">{t.s.beaconOff}</p>
+            <div class="row">
+              <label class="field grow">{t.s.beaconAddress}<input class="mono" readonly value={mining.address} /></label>
+              <button type="button" class="gel toggle browse" onclick={() => navigator.clipboard.writeText(mining!.address).catch(() => {})}>{t.s.copy}</button>
+            </div>
+          {/if}
+        {/if}
       </Section>
 
       <Section id="s-jiten" title="jiten.moe" color="violet" icon="star">

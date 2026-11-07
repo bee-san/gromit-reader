@@ -637,12 +637,15 @@ impl Backend {
                 struct A {
                     image: String,
                     file_name: String,
+                    /// The card just mined (see mining.rs); else the newest added today.
+                    #[serde(default)]
+                    note_id: Option<i64>,
                 }
-                let A { image, file_name } = args(a)?;
+                let A { image, file_name, note_id } = args(a)?;
                 let bytes = base64::engine::general_purpose::STANDARD.decode(image.as_bytes())?;
                 let url = self.setting_str("anki.url").unwrap_or_else(|| anki::DEFAULT_URL.into());
                 let field = self.setting_str("anki.pictureField").unwrap_or_else(|| "Picture".into());
-                to_value(json!({ "noteId": anki::attach_picture(&url, &field, &file_name, &bytes)? }))
+                to_value(json!({ "noteId": anki::attach_picture(&url, &field, &file_name, &bytes, note_id)? }))
             }
             "sync_login" => {
                 #[derive(Deserialize)]

@@ -17,6 +17,7 @@ pub mod moe;
 pub mod recs;
 pub mod tidepool;
 mod hachidori;
+pub mod mining;
 pub mod ppocr;
 pub mod relay;
 pub mod sync;
@@ -53,6 +54,23 @@ struct RelayStatus(Arc<Mutex<relay::RelayState>>);
 #[tauri::command]
 fn relay_status(status: State<'_, RelayStatus>) -> relay::RelayState {
     status.0.lock().map(|s| s.clone()).unwrap_or(relay::RelayState::Off)
+}
+
+/// Setting: add the pages on screen to cards mined in Manga mode (see mining.rs).
+const MINE_SETTING: &str = "anki.mineScreenshot";
+
+struct Mining(Arc<mining::Mining>);
+
+/// Manga mode starts (or stops) wanting to hear of the cards you mine, as
+/// "anki-notes-added" events.
+#[tauri::command]
+fn mining_watch(mining: State<'_, Mining>, on: bool) {
+    mining.0.watch(on);
+}
+
+#[tauri::command]
+fn mining_status(mining: State<'_, Mining>) -> mining::MiningStatus {
+    mining.0.status()
 }
 
 const HOST_WINDOW: &str = "hachidori-host";
@@ -311,6 +329,22 @@ pub fn run() {
             let for_relay = backend.clone();
             let setting = move |key: &str| for_relay.db.setting(key).ok().flatten().and_then(|v| v.as_bool()).unwrap_or(true);
             app.manage(RelayStatus(relay::supervise(move || setting(RELAY_SETTING) && setting(LINK_SETTING))));
+            let (for_enabled, for_url, handle) = (backend.clone(), backend.clone(), app.handle().clone());
+            app.manage(Mining(mining::Mining::start(
+                move || for_enabled.db.setting(MINE_SETTING).ok().flatten().and_then(|v| v.as_bool()).unwrap_or(true),
+                move || {
+                    for_url
+                        .db
+                        .setting("anki.url")
+                        .ok()
+                        .flatten()
+                        .and_then(|v| v.as_str().map(str::to_string))
+                        .unwrap_or_else(|| anki::DEFAULT_URL.into())
+                },
+                move |notes| {
+                    let _ = handle.emit_to("main", "anki-notes-added", notes);
+                },
+            )));
             app.manage(backend);
 
             let hachidori = hachidori::locate(app.handle());
@@ -347,6 +381,8 @@ pub fn run() {
             hachidori_start,
             open_hachidori_settings,
             relay_status,
+            mining_watch,
+            mining_status,
             export_text
         ])
         .run(tauri::generate_context!())

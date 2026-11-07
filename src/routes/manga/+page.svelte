@@ -3,6 +3,7 @@
   import { goto } from "$app/navigation";
   import { page as route } from "$app/state";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { listen } from "@tauri-apps/api/event";
   import { api, bookUrl, type OcrStatus, type OpenedBook, type RemoteProgress, type TextPage } from "$lib/api";
   import { ensureOcrModel, downloadPercent } from "$lib/manga/ocrModel";
   import { ago, strings } from "$lib/i18n.svelte";
@@ -41,6 +42,7 @@
       attach: "Attach page to card",
       attachHelp: "Adds this page (or the one you clicked text on) to the card you last added to Anki",
       attached: "Page added to your last card",
+      mined: "Added the pages on screen to the card you just mined",
       loading: "Loading…",
       layout: "Page layout",
       onePage: "One page",
@@ -80,6 +82,7 @@
       attach: "ページをカードに追加",
       attachHelp: "このページ（文字をクリックしたページ）を最後にAnkiに追加したカードに追加します",
       attached: "最後のカードにページを追加しました",
+      mined: "表示中のページを今追加したカードに添付しました",
       loading: "読み込み中…",
       layout: "ページ表示",
       onePage: "単ページ",
@@ -103,6 +106,13 @@
   const MAX_SCALE = 4;
   /** Full screen: the controls fade after this long without the mouse moving. */
   const IDLE_MS = 2500;
+  /** The picture added to a card you mine is at most this tall. */
+  const PICTURE_HEIGHT = 1600;
+  /**
+   * A card counts as mined here if Gromit had the focus this recently: without
+   * Anki Beacon, Gromit hears of a new card up to a couple of seconds late.
+   */
+  const FOCUS_GRACE_MS = 3000;
 
   type Size = { w: number; h: number };
 
@@ -142,6 +152,9 @@
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   /** The next spread's images, loading ahead so the page turn is instant. */
   let ahead: HTMLImageElement[] = [];
+  /** Whether Gromit's window has the focus, and when it last lost it. */
+  let focused = typeof document !== "undefined" && document.hasFocus();
+  let blurredAt = 0;
 
   const isPdf = $derived(opened?.book.format === "pdf");
   const lang = $derived(opened?.book.language || "ja");
@@ -460,6 +473,54 @@
     }
   }
 
+  /** The pages on screen as one picture, laid out as they're shown: side by side at one height, manga's first page on the right. */
+  async function spreadPicture(): Promise<{ image: string; ext: string }> {
+    const book = opened!.book.id;
+    const pics: (HTMLCanvasElement | ImageBitmap)[] = await Promise.all(
+      shown.map(async (n, i) => {
+        if (isPdf) return canvases[i];
+        // Fetched rather than taken from the <img>, which would taint the canvas (book:// is another origin).
+        const blob = await (await fetch(bookUrl(book, opened!.pages[n]))).blob();
+        return createImageBitmap(blob);
+      }),
+    );
+    const h = Math.min(PICTURE_HEIGHT, Math.max(...pics.map((p) => p.height)));
+    const widths = pics.map((p) => Math.round((p.width * h) / p.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = widths.reduce((a, b) => a + b, 0);
+    canvas.height = h;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, h);
+    const order = [...pics.keys()];
+    if (rtl) order.reverse();
+    let x = 0;
+    for (const i of order) {
+      ctx.drawImage(pics[i], x, 0, widths[i], h);
+      x += widths[i];
+    }
+    for (const p of pics) if (p instanceof ImageBitmap) p.close();
+    const url = canvas.toDataURL("image/webp", 0.85);
+    const [, type, image] = /^data:image\/(\w+);base64,(.*)$/.exec(url) ?? [];
+    if (!image) throw new Error("Couldn't make a picture of the pages");
+    return { image, ext: type === "jpeg" ? "jpg" : type };
+  }
+
+  /** Cards you just mined (see mining.rs): adds the pages on screen to them. */
+  async function onMined(notes: number[]) {
+    if (!opened || !settings["anki.mineScreenshot"] || !notes.length) return;
+    // Mined here, not in a browser beside Gromit: this window has the focus, or had it a moment ago.
+    if (!focused && Date.now() - blurredAt > FOCUS_GRACE_MS) return;
+    const name = `gromit-${opened.book.id.slice(0, 8)}-p${shown.map((n) => n + 1).join("-")}`;
+    try {
+      const { image, ext } = await spreadPicture();
+      for (const note of notes) await api.ankiAttachPicture(image, `${name}.${ext}`, note);
+      flash(t.s.mined);
+    } catch (e) {
+      flash(String(e));
+    }
+  }
+
   function flash(s: string) {
     toast = s;
     setTimeout(() => (toast = ""), 3500);
@@ -501,6 +562,9 @@
     const id = route.url.searchParams.get("id");
     const observer = new ResizeObserver(() => fitStage());
     let pushTimer: ReturnType<typeof setInterval> | undefined;
+    /** Stop listening for mined cards and for the window's focus. */
+    const unlisten: (() => void)[] = [];
+    const keep = (u: () => void) => (disposed ? u() : unlisten.push(u));
     if (stage) observer.observe(stage);
     (async () => {
       if (!id) {
@@ -514,6 +578,17 @@
         if (disposed) return;
         setDocumentTitle(opened.book.title);
         music.load(opened.book.id);
+        if (settings["anki.mineScreenshot"]) {
+          api.miningWatch(true).catch(() => {});
+          listen<number[]>("anki-notes-added", (e) => onMined(e.payload)).then(keep, () => {});
+          // The window's own focus: Hachidori's pop-up is a frame in this page, so focus moving into it still counts.
+          getCurrentWindow()
+            .onFocusChanged(({ payload }) => {
+              if (focused && !payload) blurredAt = Date.now();
+              focused = payload;
+            })
+            .then(keep, () => {});
+        }
         ocrAvailable = (await api.ocrStatus().catch(() => ({ available: false }))).available;
         if (opened.book.format === "pdf") {
           const task = await openPdf(bookUrl(opened.book.id, "_gromit/file"));
@@ -557,6 +632,8 @@
     })();
     return () => {
       disposed = true;
+      unlisten.forEach((u) => u());
+      api.miningWatch(false).catch(() => {});
       observer.disconnect();
       clearTimeout(idleTimer);
       music.dispose();

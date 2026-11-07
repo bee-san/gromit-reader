@@ -360,6 +360,18 @@ export interface HostStatus {
   host: string;
 }
 
+/** How Gromit hears of the cards you mine (mining.rs). */
+export interface MiningStatus {
+  /** Where Anki Beacon should post its events. */
+  address: string;
+  /** Gromit is listening there. */
+  listening: boolean;
+  /** Why it couldn't (the port is taken, say). */
+  listenError: string | null;
+  /** Beacon's heartbeat is current: new cards arrive at once, without asking Anki. */
+  beacon: boolean;
+}
+
 export interface HachidoriInfo {
   /** False where Chrome extensions cannot load (anywhere but WebView2 on Windows). */
   supported: boolean;
@@ -486,8 +498,9 @@ export const api = {
   claudeStatus: () => call<Availability & { version: string }>("claude_status"),
   explain: (request: ExplainRequest) => call<{ text: string }>("explain", { request }),
   ankiStatus: () => call<Availability & { version: number }>("anki_status"),
-  ankiAttachPicture: (image: string, fileName: string) =>
-    call<{ noteId: number }>("anki_attach_picture", { image, fileName }),
+  /** Adds a picture to the note `noteId`, or else to the newest card added today. */
+  ankiAttachPicture: (image: string, fileName: string, noteId?: number) =>
+    call<{ noteId: number }>("anki_attach_picture", { image, fileName, noteId }),
   syncLogin: (server: string, user: string, password: string) => call<void>("sync_login", { server, user, password }),
   syncLogout: () => call<void>("sync_logout"),
   syncPull: (id: string) => call<RemoteProgress | null>("sync_pull", { id }),
@@ -498,5 +511,8 @@ export const api = {
   hachidoriStart: () => invoke<boolean>("hachidori_start"),
   /** The built-in relay: Off, Running, Anki (Anki's add-on relays) or PortBusy. */
   relayStatus: () => invoke<"Off" | "Running" | "Anki" | "PortBusy">("relay_status"),
+  /** Manga mode wants (or no longer wants) the cards you mine, as "anki-notes-added" events (mining.rs). */
+  miningWatch: (on: boolean) => invoke<void>("mining_watch", { on }),
+  miningStatus: () => invoke<MiningStatus>("mining_status"),
   openHachidoriSettings: () => invoke<void>("open_hachidori_settings"),
 };
