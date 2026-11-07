@@ -139,8 +139,12 @@ fn browser_args() -> Option<String> {
 /// and linked. The UI calls this once the main page has loaded, by which time
 /// WebView2 has finished loading the extension, and again when the link
 /// setting changes.
+///
+/// Async, like every command that builds a window: a synchronous command runs
+/// on the main thread, where building a WebView2 window deadlocks (wry#583),
+/// and every IPC call after it hangs.
 #[tauri::command]
-fn hachidori_start(
+async fn hachidori_start(
     app: AppHandle,
     backend: State<'_, Arc<Backend>>,
     state: State<'_, HachidoriState>,
@@ -201,9 +205,9 @@ fn hachidori_start(
     Ok(true)
 }
 
-/// Hachidori's own settings page, in a normal window.
+/// Hachidori's own settings page, in a normal window. Async for the same reason as hachidori_start.
 #[tauri::command]
-fn open_hachidori_settings(app: AppHandle, state: State<'_, HachidoriState>) -> Result<(), String> {
+async fn open_hachidori_settings(app: AppHandle, state: State<'_, HachidoriState>) -> Result<(), String> {
     let Some(prepared) = &state.hachidori.prepared else {
         return Err(if cfg!(windows) {
             "Hachidori is not set up yet. Run `npm run prepare:hachidori`, then restart Gromit Reader.".into()

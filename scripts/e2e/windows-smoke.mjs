@@ -252,6 +252,11 @@ try {
     45_000,
   );
   check("book from the command line opens in the reader", opened, opened);
+  // By now the UI has started Hachidori's engine window; a window built on
+  // the main thread would have hung every command after it.
+  const answers = await call("list_books", {}, 10_000).then(() => true, (e) => String(e));
+  check("the app's commands still answer", answers === true, answers);
+  if (answers !== true) throw new Error("the app stopped answering");
   if (!opened) {
     report.libraryState = await main
       .evaluate(`JSON.stringify({ url: location.href, errors: document.querySelector(".errors")?.innerText ?? null, books: document.querySelectorAll(".grid .book").length })`)
