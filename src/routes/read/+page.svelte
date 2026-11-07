@@ -23,7 +23,7 @@
   import ExplainCard, { type ExplainState } from "$lib/reader/ExplainCard.svelte";
   import Icon from "$lib/Icon.svelte";
   import { loadChapter } from "$lib/chapter";
-  import { TextIndex } from "$lib/textindex";
+  import { RECAP_CHARS, recapDue, recapRequest, withEarlierChapters } from "$lib/reader/recap";
   import { roughly } from "$lib/format";
   import { countChars, countWords } from "$lib/text";
   import { ui, setDocumentTitle } from "$lib/ui.svelte";
@@ -655,69 +655,23 @@
     });
   }
 
-  // ---- Previously on… (a recap after a while away) ----------------------------
+  // ---- Previously on… (a recap after a while away; see recap.ts) --------------
 
-  /** At most this much of the text before your place goes into a recap (claude.rs keeps as much). */
-  const RECAP_CHARS = 12_000;
-  /** With less than this before your place, there's nothing to recap. */
-  const RECAP_MIN_CHARS = 300;
-  /** How many earlier chapters a recap reaches back into, when this one has just begun. */
-  const RECAP_CHAPTERS_BACK = 3;
-  const DAY_MS = 86_400_000;
-
-  /** Days since the book was last opened, or read on another device, for the recap's card. */
+  /** Days away, for the recap's card. */
   let recapAway = 0;
 
-  /**
-   * The text before the page on screen, up to RECAP_CHARS, reaching back into
-   * earlier chapters. The page on screen is left out: you may not have read it.
-   */
-  async function textBeforePage(): Promise<string> {
-    if (!opened || !pager?.index) return "";
-    const book = opened;
-    const at = chapter;
-    let text = pager.index.slice(Math.max(0, pageStart - RECAP_CHARS), pageStart).trim();
-    for (let i = at - 1; i >= 0 && i >= at - RECAP_CHAPTERS_BACK && text.length < RECAP_CHARS; i--) {
-      try {
-        const { fragment } = await loadChapter(book.book.id, book.spine[i]);
-        const index = new TextIndex(fragment);
-        const earlier = index.slice(Math.max(0, index.total - (RECAP_CHARS - text.length)), index.total).trim();
-        if (earlier) text = text ? `${earlier}\n\n${text}` : earlier;
-      } catch (e) {
-        console.warn("recap:", e);
-        break;
-      }
-    }
-    return text;
-  }
-
+  /** A recap of the text before the page on screen (which you may not have read). */
   async function showRecap() {
-    if (!opened || explaining) return;
+    if (!opened || !pager?.index || explaining) return;
     const book = opened;
-    const context = await textBeforePage();
-    if (disposed || explaining || opened !== book || countChars(context) < RECAP_MIN_CHARS) return;
-    runExplain({
-      kind: "recap",
-      context,
-      title: book.book.title,
-      language: primaryLanguage(book.book.language),
-      answerIn: i18n.lang,
-      awayDays: recapAway,
-    });
+    const context = await withEarlierChapters(book, chapter, pager.index.slice(Math.max(0, pageStart - RECAP_CHARS), pageStart));
+    const request = recapRequest(book, context, recapAway);
+    if (request && !disposed && !explaining && opened === book) runExplain(request);
   }
 
-  /**
-   * On opening a book: a recap of where you left off, if it was last opened
-   * (here, or on Matcha) claude.recapDays or more ago and Claude Code is set up.
-   */
   async function maybeRecap(book: Book, pulled: Promise<RemoteProgress | null>) {
-    if (!settings["claude.recap"] || book.finishedAt || !book.lastOpenedAt) return;
-    const days = Math.max(1, settings["claude.recapDays"]);
-    const elsewhere = ((await pulled)?.timestamp ?? 0) * 1000;
-    const away = Math.floor((Date.now() - Math.max(book.lastOpenedAt, elsewhere)) / DAY_MS);
-    if (away < days || disposed) return;
-    const claude = await api.claudeStatus().catch(() => null);
-    if (!claude?.available || disposed) return;
+    const away = await recapDue(book, pulled);
+    if (away === null || disposed) return;
     recapAway = away;
     await showRecap();
   }

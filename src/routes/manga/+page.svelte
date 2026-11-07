@@ -4,7 +4,9 @@
   import { page as route } from "$app/state";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { listen } from "@tauri-apps/api/event";
-  import { api, bookUrl, type OcrStatus, type OpenedBook, type RemoteProgress, type TextPage } from "$lib/api";
+  import { api, bookUrl, type Book, type ExplainRequest, type OcrStatus, type OpenedBook, type RemoteProgress, type TextPage } from "$lib/api";
+  import ExplainCard, { type ExplainState } from "$lib/reader/ExplainCard.svelte";
+  import { pagesBefore, recapDue, recapRequest } from "$lib/reader/recap";
   import { ensureOcrModel, downloadPercent } from "$lib/manga/ocrModel";
   import { ago, strings } from "$lib/i18n.svelte";
   import { loadSettings, settings, setSetting } from "$lib/settings.svelte";
@@ -401,23 +403,86 @@
     return Math.max(0, Math.min(total - 1, page));
   }
 
-  async function pullPosition() {
-    if (!opened || !syncConfigured() || !settings["sync.positions"]) return;
+  /** Offers another device's place when it differs from here. Returns what the server had. */
+  async function pullPosition(): Promise<RemoteProgress | null> {
+    if (!opened || !syncConfigured() || !settings["sync.positions"]) return null;
     try {
       const r = await api.syncPull(opened.book.id);
-      if (!r || disposed) return;
+      if (!r || disposed) return r;
       const page = pageOf(r);
       if (page !== pageIndex) remote = { at: r, page };
+      return r;
     } catch (e) {
       console.warn("sync pull:", e);
+      return null;
     }
   }
 
-  function goToRemote() {
+  async function goToRemote() {
     if (!remote) return;
     const { page } = remote;
     remote = null;
-    show(page);
+    await show(page);
+    // A recap of the old place is no use at the new one.
+    if (recap) {
+      closeRecap();
+      void showRecap();
+    }
+  }
+
+  // ---- Previously on… (a recap after a while away; see recap.ts) --------------
+
+  let recap = $state<ExplainState | null>(null);
+  let recapSent: ExplainRequest | null = null;
+  /** Days away, for the recap's card. */
+  let recapAway = 0;
+
+  async function runRecap(request: ExplainRequest) {
+    recapSent = request;
+    const base = { kind: "recap" as const, line: "", awayDays: request.awayDays };
+    recap = { ...base, phase: "loading" };
+    try {
+      const { text } = await api.explain(request);
+      if (recapSent === request) recap = { ...base, phase: "done", text };
+    } catch (e) {
+      if (recapSent === request) recap = { ...base, phase: "error", error: String(e) };
+    }
+  }
+
+  function closeRecap() {
+    recap = null;
+    recapSent = null;
+  }
+
+  /**
+   * A page's text for a recap: the PDF's own, else from .mokuro or OCR. Without
+   * the OCR model there's none to read (asking would start its download).
+   */
+  async function recapTextOf(n: number): Promise<TextPage | null> {
+    if (!opened) return null;
+    if (isPdf && pdf) {
+      const page = await pdf.getPage(n + 1);
+      const own = await pageText(page, page.getViewport({ scale: 1 }));
+      if (own) return own;
+    }
+    if (!opened.hasMokuro && !ocrAvailable) return null;
+    return api.comicText(opened.book.id, n).catch(() => null);
+  }
+
+  /** A recap of the pages before the ones on screen (which you may not have read). */
+  async function showRecap() {
+    if (!opened || recap) return;
+    const at = opened;
+    const context = await pagesBefore(Math.min(...shown), recapTextOf, () => disposed || opened !== at);
+    const request = recapRequest(at, context, recapAway, true);
+    if (request && !disposed && opened === at && !recap) runRecap(request);
+  }
+
+  async function maybeRecap(book: Book, pulled: Promise<RemoteProgress | null>) {
+    const away = await recapDue(book, pulled);
+    if (away === null || disposed) return;
+    recapAway = away;
+    await showRecap();
   }
 
   async function refreshOcrProgress() {
@@ -541,6 +606,7 @@
     else if (e.key === "End") show(total - 1);
     else if (e.key === "Escape") {
       if (musicOpen) musicOpen = false;
+      else if (recap) closeRecap();
       else if (selected) selected = null;
       else if (ui.focus) exitFocus();
     } else if (e.key === "F11") {
@@ -616,7 +682,8 @@
         await show(Math.min(Math.max(0, opened.book.chapter), total - 1));
         if (disposed) return;
         pushed = String(pageIndex + 1);
-        pullPosition();
+        // opened.book is the book as it was before this opening, so lastOpenedAt is the time before.
+        void maybeRecap(opened.book, pullPosition());
         pushTimer = setInterval(pushPosition, 120_000);
         // Pages that need OCR, and no model yet: fetch it, then read these pages again.
         if (!ocrAvailable && !disposed && (isPdf ? !pdfHasText : !opened.hasMokuro)) {
@@ -781,6 +848,12 @@
       <span><b>{remote.at.device || rs.s.anotherDevice}</b> · {t.s.page(remote.page + 1)} · {ago(remote.at.timestamp * 1000)}</span>
       <button type="button" class="gel small" onclick={goToRemote}>{rs.s.goThere}</button>
       <button type="button" class="gel silver small" onclick={() => (remote = null)}>{rs.s.stayHere}</button>
+    </div>
+  {/if}
+  {#if recap}
+    <!-- Over the page read second: the left one, right to left. -->
+    <div class="recap" class:ltr={!rtl}>
+      <ExplainCard state={recap} {lang} placement="inline" onretry={() => recapSent && runRecap(recapSent)} onclose={closeRecap} />
     </div>
   {/if}
   {#if toast}<div class="toast glass" role="status">{toast}</div>{/if}
@@ -1156,6 +1229,18 @@
   .thumb span {
     font-size: 11.5px;
     font-weight: 700;
+  }
+  /* "Previously on…": over the page read second, so the first stays in view. */
+  .recap {
+    position: fixed;
+    z-index: 65;
+    left: 20px;
+    bottom: 76px;
+    width: min(420px, calc(100% - 40px));
+  }
+  .recap.ltr {
+    left: auto;
+    right: 20px;
   }
   .remote {
     position: fixed;

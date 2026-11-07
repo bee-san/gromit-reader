@@ -2,7 +2,10 @@
   import { onMount, tick } from "svelte";
   import { goto } from "$app/navigation";
   import { page as route } from "$app/state";
-  import { api, bookUrl, localUrl, type OpenedBook } from "$lib/api";
+  import { api, bookUrl, localUrl, type Book, type ExplainRequest, type OpenedBook } from "$lib/api";
+  import ExplainCard, { type ExplainState } from "$lib/reader/ExplainCard.svelte";
+  import { RECAP_CHARS, recapDue, recapRequest, withEarlierChapters } from "$lib/reader/recap";
+  import { syncConfigured } from "$lib/status.svelte";
   import { primaryLanguage } from "$lib/books";
   import { loadChapter } from "$lib/chapter";
   import { strings, i18n } from "$lib/i18n.svelte";
@@ -384,6 +387,40 @@
     if (explainOpen) explainCurrent();
   }
 
+  // ---- Previously on… (a recap after a while away; see recap.ts) --------------
+
+  let recap = $state<ExplainState | null>(null);
+  let recapSent: ExplainRequest | null = null;
+
+  async function runRecap(request: ExplainRequest) {
+    recapSent = request;
+    const base = { kind: "recap" as const, line: "", awayDays: request.awayDays };
+    recap = { ...base, phase: "loading" };
+    try {
+      const { text } = await api.explain(request);
+      if (recapSent === request) recap = { ...base, phase: "done", text };
+    } catch (e) {
+      if (recapSent === request) recap = { ...base, phase: "error", error: String(e) };
+    }
+  }
+
+  function closeRecap() {
+    recap = null;
+    recapSent = null;
+  }
+
+  /** On opening: a recap of the text before the sentence on screen (which you may not have read). */
+  async function maybeRecap(book: Book) {
+    // VN mode doesn't offer Matcha's place, but reading there since still counts as not being away.
+    const pulled = syncConfigured() && settings["sync.positions"] ? api.syncPull(book.id) : undefined;
+    const away = await recapDue(book, pulled);
+    if (away === null || disposed || !opened || !index || !current) return;
+    const at = opened;
+    const context = await withEarlierChapters(at, chapter, index.slice(Math.max(0, current.start - RECAP_CHARS), current.start));
+    const request = recapRequest(at, context, away);
+    if (request && !disposed && opened === at) runRecap(request);
+  }
+
   // ---- Anki --------------------------------------------------------------------
 
   async function attachScene() {
@@ -422,6 +459,7 @@
     if (e.key === "Escape") {
       e.preventDefault();
       if (explainOpen) explainOpen = false;
+      else if (recap) closeRecap();
       else if (bgMenu) bgMenu = false;
       else if (backlogOpen) backlogOpen = false;
       else if (uiHidden) uiHidden = false;
@@ -470,7 +508,11 @@
         let ok = await openChapter(n, b.chapterChar ?? 0);
         while (!ok && n < opened.spine.length - 1) ok = await openChapter(++n, "start");
         if (!ok) error = "This book has no text to show in VN mode.";
-        else render();
+        else {
+          render();
+          // b is the book as it was before this opening, so lastOpenedAt is the time before.
+          void maybeRecap(b);
+        }
       } catch (e) {
         error = String(e);
         loading = false;
@@ -564,6 +606,11 @@
       <div class="spacer-v"></div>
 
       <div class="stage">
+        {#if recap}
+          <div class="recap">
+            <ExplainCard state={recap} {lang} placement="inline" onretry={() => recapSent && runRecap(recapSent)} onclose={closeRecap} />
+          </div>
+        {/if}
         {#if explainOpen && card}
           <aside class="card" aria-labelledby="vn-explain">
             <header>
@@ -1062,6 +1109,15 @@
     height: 3px;
     background: linear-gradient(90deg, #7fd8ff, #b9f27a);
     box-shadow: 0 0 8px rgba(127, 216, 255, 0.8);
+  }
+  /* "Previously on…", on the left: the explain card is on the right. */
+  .recap {
+    position: absolute;
+    z-index: 6;
+    left: 40px;
+    bottom: calc(100% - 4px);
+    width: min(430px, calc(100% - 60px));
+    color: #1f1747;
   }
   .card {
     position: absolute;

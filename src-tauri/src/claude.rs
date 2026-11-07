@@ -40,6 +40,10 @@ pub struct ExplainRequest {
     /// "recap": how many days since the book was last opened.
     #[serde(default)]
     pub away_days: u32,
+    /// "recap": the context is a manga's speech bubbles and captions, a
+    /// bubble to a line and a blank line between pages (Manga mode).
+    #[serde(default)]
+    pub manga: bool,
     pub title: String,
     /// The book's language: ja, en…
     #[serde(default)]
@@ -183,15 +187,24 @@ pub fn prompt(req: &ExplainRequest) -> String {
             1 => "a day".to_string(),
             n => format!("{n} days"),
         };
+        let what = if req.manga {
+            "a manga in {lang}, after {away} away. Here are the speech bubbles and captions of the pages just before \
+             the place where I stopped, a bubble to a line and a blank line between pages. They don't say who is speaking, \
+             so don't be surer about speakers than the text allows"
+        } else {
+            "a book in {lang}, after {away} away. Here is the text just before the place where I stopped"
+        };
+        let what = what.replace("{lang}", book_language).replace("{away}", &away);
         return format!(
-            "I'm coming back to 『{title}』, a book in {book_language}, after {away} away. \
-             Here is the text just before the place where I stopped:\n\n\
+            "I'm coming back to 『{title}』, {what}:\n\n\
              <read>\n{context}\n</read>\n\n\
              Write me a short \"previously on\" recap in {answer_in}, so I can pick up where I left off: \
              who is in the scene, what has been happening, and the last thing that happened before I stopped. \
              Write names as the book writes them, so I recognise them on the page. \
              Start with the recap itself, with no title. \
-             Use only the text above, and don't guess at what comes next. Keep it under 150 words.",
+             Use only the text above, and don't guess at what comes next. \
+             If you recognise the work, still tell me only what the text above says: what you know of it from elsewhere could spoil what's ahead. \
+             Keep it under 150 words.",
             title = req.title
         );
     }
@@ -224,13 +237,31 @@ struct CliResult {
     result: String,
 }
 
+/// The effort Claude Code is asked to answer with, where it isn't its own default.
+/// A recap only retells text it's given: at low effort it answers in about a
+/// third of the time (16 s rather than 50 s for a manga's 40 pages), as well.
+fn effort(req: &ExplainRequest) -> Option<&'static str> {
+    (req.kind == "recap").then_some("low")
+}
+
 pub fn explain(req: &ExplainRequest, model: Option<&str>) -> Result<String> {
     let exe = find().ok_or_else(|| anyhow!("Claude Code isn't installed on this PC (no claude command was found)."))?;
-    let mut cmd = command(&exe);
+    match ask(&exe, req, model, effort(req)) {
+        // An older Claude Code without --effort: ask again at its default.
+        Err(e) if effort(req).is_some() && format!("{e:#}").contains("--effort") => ask(&exe, req, model, None),
+        answer => answer,
+    }
+}
+
+fn ask(exe: &PathBuf, req: &ExplainRequest, model: Option<&str>, effort: Option<&str>) -> Result<String> {
+    let mut cmd = command(exe);
     cmd.args(["-p", "--output-format", "json", "--tools", "", "--no-session-persistence", "--system-prompt", SYSTEM]);
     // A model name is one word; anything else (a stray line break) can't go to a .cmd.
     if let Some(model) = model.map(str::trim).filter(|m| !m.is_empty() && !m.contains(char::is_whitespace)) {
         cmd.args(["--model", model]);
+    }
+    if let Some(effort) = effort {
+        cmd.args(["--effort", effort]);
     }
     let out = run(cmd, &prompt(req), TIMEOUT)?;
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -259,13 +290,19 @@ mod tests {
             language: "ja".into(),
             answer_in: "en".into(),
             away_days: 0,
+            manga: false,
         };
         let p = prompt(&req);
         assert!(p.contains("<line>吾輩は猫である。</line>") && p.contains("in English"));
         assert_eq!(p.chars().filter(|&c| c == '〇').count(), 12_000);
         let recap = prompt(&ExplainRequest { kind: "recap".into(), away_days: 9, line: String::new(), ..req.clone() });
-        assert!(recap.contains("after 9 days away") && recap.contains("don't guess") && !recap.contains("<line>"));
+        assert!(recap.contains("a book in Japanese, after 9 days away") && recap.contains("don't guess") && !recap.contains("<line>"));
+        assert!(recap.contains("If you recognise the work"));
         assert_eq!(recap.chars().filter(|&c| c == '〇').count(), 12_000);
+        let manga = ExplainRequest { kind: "recap".into(), away_days: 9, manga: true, ..req.clone() };
+        let manga_prompt = prompt(&manga);
+        assert!(manga_prompt.contains("a manga in Japanese, after 9 days away") && manga_prompt.contains("speech bubbles"));
+        assert_eq!((effort(&manga), effort(&req)), (Some("low"), None));
         let scene = prompt(&ExplainRequest { kind: "scene".into(), answer_in: "ja".into(), ..req });
         assert!(scene.contains("don't guess") && scene.contains("in Japanese"));
     }

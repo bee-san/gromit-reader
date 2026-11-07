@@ -353,6 +353,8 @@ export interface ExplainRequest {
   context: string;
   /** recap: days since the book was last opened. */
   awayDays?: number;
+  /** recap: the context is a manga's speech bubbles and captions, page by page. */
+  manga?: boolean;
   title: string;
   language: string;
   answerIn: "en" | "ja";

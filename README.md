@@ -50,7 +50,7 @@ Screenshots are of public-domain books from [Aozora Bunko](https://www.aozora.gr
   - Music from the same folder as VN mode, from a button in the toolbar.
 - **Claude explanations.**
   - Explain a line's grammar, or the scene so far.
-  - **Previously on…:** open a book after a week or more away (you choose how long) and it starts with a short recap of where you left off, from the text before your place, reaching back a few chapters if this one has just begun. Reading on Matcha in the meantime counts as not being away.
+  - **Previously on…:** open a book after a week or more away (you choose how long) and it starts with a short recap of where you left off, in the reader, VN mode and Manga mode. It's made from the text before your place (reaching back a few chapters if this one has just begun), or a manga's speech bubbles from the pages before. Reading on Matcha in the meantime counts as not being away.
   - They run through the Claude Code install on your PC, and only ever see what you've already read.
 - **Insights.**
   - Today's minutes against a goal, streaks, the week, best day and reading speed.
