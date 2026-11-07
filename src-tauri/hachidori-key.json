@@ -1,0 +1,5 @@
+{
+  "about": "The public key in Gromit Reader's copy of Hachidori's manifest.json. It fixes the extension's ID, which is where Hachidori keeps its data, so never change it.",
+  "id": "bcokjcgaanenchhkiaeccbenkjnmoaba",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwjE4rnTC3XIGYaAg0f6lt7lOnMp94I5o3TjnIIJviVQlJRrU2ib/XOi2ZopV0Q5s3xLLhHY3tjPSEz1tpuZgNMN2mLkxGGWbhWx+Xp0nSoMQYrkqZpYEdUcliWr5xIy6fcnVk+HvzKXzt6NxqyfiHtxO7weYH6WlcsoLGfxQ5ddA6niQfpWkXt836c+Npv8h9GsYR6wEzrGZrIJoD0s/xCrRNv5bdu9RLkQkybn3392jdchqSAWsocSfH2LDNWC4ctiGZCCbeSXR8XAeeJSAvR0UTtBzgdzVa5H17KwoVEeCCtXpDEWf6xvGehbq0RoIiZAvYXn8wO/eVHOOYyxc4QIDAQAB"
+}

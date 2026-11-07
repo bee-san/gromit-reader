@@ -1,6 +1,7 @@
 <script lang="ts">
   import "$lib/aero.css";
   import { onMount } from "svelte";
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import Sky from "$lib/Sky.svelte";
   import TitleBar from "$lib/TitleBar.svelte";
   import { api } from "$lib/api";
@@ -8,13 +9,47 @@
 
   let { children } = $props();
 
+  /**
+   * Hachidori's link buttons, in overlay mode, ask the host page to open their
+   * URL (docs/overlay-mode.md in Hachidori). Only plain web links go to the
+   * system browser.
+   */
+  function onOpenExternal(event: Event) {
+    const detail = (event as CustomEvent).detail;
+    const requestId = detail?.requestId;
+    if (typeof requestId !== "string") return;
+    const reply = (ok: boolean, error?: string) =>
+      window.dispatchEvent(
+        new CustomEvent("hachidori-open-external-result", { detail: error ? { requestId, ok, error } : { requestId, ok } }),
+      );
+    let url: URL;
+    try {
+      url = new URL(String(detail.url));
+    } catch {
+      reply(false, "That link is not a valid URL.");
+      return;
+    }
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
+      reply(false, "Gromit Reader only opens web links.");
+      return;
+    }
+    openUrl(url.href).then(
+      () => reply(true),
+      (e) => reply(false, String(e)),
+    );
+  }
+
   onMount(() => {
     // Start Hachidori's engine once this page is up: by then WebView2 has
     // loaded the extension, so its page can open.
     const timer = setTimeout(() => {
       api.hachidoriStart().catch((e) => console.error("Hachidori engine:", e));
     }, 800);
-    return () => clearTimeout(timer);
+    window.addEventListener("hachidori-open-external", onOpenExternal);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("hachidori-open-external", onOpenExternal);
+    };
   });
 </script>
 

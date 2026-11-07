@@ -3,102 +3,154 @@
   import { goto } from "$app/navigation";
   import { page as route } from "$app/state";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { api, type OpenedBook } from "$lib/api";
+  import { api, type Note, type OpenedBook, type TocEntry } from "$lib/api";
   import { loadChapter } from "$lib/chapter";
+  import { roughly } from "$lib/format";
+  import { countChars } from "$lib/text";
   import { ui, setDocumentTitle } from "$lib/ui.svelte";
+  import { settings, setSetting, loadSettings } from "$lib/settings.svelte";
+  import { Paginator, type Anchor } from "$lib/reader/paginator";
+  import { ReadingSession } from "$lib/reader/session.svelte";
+  import { bookProgress, chapterTitle, placeInBook } from "$lib/reader/book";
+  import DisplayControls from "$lib/reader/DisplayControls.svelte";
+  import SessionStats from "$lib/reader/SessionStats.svelte";
+  import Contents from "$lib/reader/Contents.svelte";
+  import NotesPanel from "$lib/reader/NotesPanel.svelte";
+  import ReaderPanel from "$lib/reader/ReaderPanel.svelte";
 
-  // Pagination: the chapter is one CSS multi-column flow whose columns are
-  // exactly one page. In vertical text (縦書き) the columns stack downwards
-  // and lines fill each page right to left, so pages always break between
-  // lines. GAP is the space between pages in that flow; it is never on screen.
-  const GAP = 96;
+  const FONT_MIN = 14;
+  const FONT_MAX = 40;
+
+  /** Where to open a chapter: its start, its end, a saved place, or a fraction of its text. */
+  type Where = "start" | "end" | { anchor: Anchor } | { fraction: number };
 
   let opened = $state<OpenedBook | null>(null);
   let chapter = $state(0);
   let page = $state(0);
   let pages = $state(1);
   let vertical = $state(true);
-  let fontSize = $state(22);
   let error = $state("");
   let loading = $state(true);
+  let notes = $state<Note[]>([]);
+  let notesOpen = $state(false);
+  let drawerOpen = $state(false);
+  let contentsOpen = $state(false);
+  let hachidori = $state(false);
+  /** The current page as character counts: [pageStart, pageEnd). */
+  let pageStart = $state(0);
+  let pageEnd = $state(0);
+  /** The chapter's length as a TextIndex count, and in characters as counted for stats. */
+  let chapterTotal = $state(0);
+  let chapterChars = $state(0);
 
   let flow = $state<HTMLDivElement>();
   let content = $state<HTMLDivElement>();
 
-  let pageSize = 0; // the page's length along the column flow, in px
+  let pager: Paginator | null = null;
+  const session = new ReadingSession();
+  /** The place to keep on screen through relayouts; set when a page is turned to. */
+  let anchor: Anchor = { chars: 0 };
+  let pageText = "";
   let shownAt = 0;
   let pageOnScreen = false;
+  let popupOpen = false;
   let lastWheel = 0;
+  let loadSeq = 0;
+  /** The reader has been left; work still in flight must stop. */
+  let disposed = false;
 
-  const progress = $derived(
-    opened ? Math.min(1, (chapter + (page + 1) / pages) / Math.max(1, opened.spine.length)) : 0,
+  const lang = $derived(opened?.book.language || "ja");
+  const title = $derived(opened?.book.title ?? "");
+  const chapterName = $derived(opened ? chapterTitle(opened.toc, chapter) : null);
+  const where = $derived(
+    opened ? (chapterName ?? `Chapter ${chapter + 1} of ${opened.spine.length}`) : "",
   );
+  const progress = $derived(
+    opened
+      ? bookProgress(opened.spineSizes, chapter, chapterTotal > 0 ? pageEnd / chapterTotal : (page + 1) / pages)
+      : 0,
+  );
+  const pct = $derived(Math.round(progress * 100));
+  const bookmarks = $derived(
+    notes.filter(
+      (n) =>
+        n.kind === "bookmark" &&
+        n.chapter === chapter &&
+        (pageStart === pageEnd
+          ? // A page with no text: bookmarks made on it.
+            n.beforeChar && n.chapterChar === pageStart
+          : !n.beforeChar && n.chapterChar >= pageStart && n.chapterChar < pageEnd),
+    ),
+  );
+  const left = $derived.by(() => {
+    if (!opened) return "";
+    // This session's pace once it has five minutes behind it, else the pace from the reading log.
+    const speed = (session.activeMs >= 5 * 60_000 ? session.charsPerHour : null) ?? opened.charsPerHour;
+    const size = opened.spineSizes[chapter] ?? 0;
+    const total = opened.spineSizes.reduce((a, b) => a + b, 0);
+    // Characters left, estimated from this chapter's characters per byte.
+    if (!speed || chapterChars < 200 || size === 0 || total === 0) return where;
+    const remaining = total * (1 - progress) * (chapterChars / size);
+    return `${where} · ${roughly((remaining / speed) * 3_600_000)} left at your pace`;
+  });
 
-  function layout() {
-    if (!flow) return;
-    const w = flow.clientWidth;
-    const h = flow.clientHeight;
-    pageSize = vertical ? h : w;
-    flow.style.setProperty("--page-w", `${w}px`);
-    flow.style.setProperty("--page-h", `${h}px`);
-    flow.style.columnWidth = `${pageSize}px`;
-    flow.style.columnGap = `${GAP}px`;
-    const total = vertical ? flow.scrollHeight : flow.scrollWidth;
-    pages = Math.max(1, Math.round((total + GAP) / (pageSize + GAP)));
+  function placeOf(note: Note): string {
+    const name = opened ? chapterTitle(opened.toc, note.chapter) : null;
+    return `${name ?? `Ch. ${note.chapter + 1}`} · ${Math.round(note.progress * 100)}%`;
   }
 
-  function show() {
-    if (!flow) return;
-    const offset = page * (pageSize + GAP);
-    flow.scrollTo({ top: vertical ? offset : 0, left: vertical ? 0 : offset, behavior: "instant" });
+  /** Reads the current page's place and text from the layout. */
+  function measurePage() {
+    if (!pager) return;
+    pageStart = pager.startOfPage(page);
+    pageEnd = pager.startOfPage(page + 1);
+    pageText = pager.index?.slice(pageStart, pageEnd) ?? "";
   }
 
-  /** The text on screen, from the first caret on the page to the last, without furigana. */
-  function pageText(): string {
-    if (!flow || !content) return "";
-    const r = flow.getBoundingClientRect();
-    const i = 3;
-    const [sx, sy, ex, ey] = vertical
-      ? [r.right - i, r.top + i, r.left + i, r.bottom - i]
-      : [r.left + i, r.top + i, r.right - i, r.bottom - i];
-    const a = document.caretRangeFromPoint(sx, sy);
-    const b = document.caretRangeFromPoint(ex, ey);
-    if (!a || !b || !content.contains(a.startContainer) || !content.contains(b.startContainer)) return "";
-    const range = document.createRange();
-    const [first, last] = a.compareBoundaryPoints(Range.START_TO_START, b) <= 0 ? [a, b] : [b, a];
-    range.setStart(first.startContainer, first.startOffset);
-    range.setEnd(last.startContainer, last.startOffset);
-    const fragment = range.cloneContents();
-    fragment.querySelectorAll("rt, rp").forEach((n) => n.remove());
-    return (fragment.textContent ?? "").replace(/\s+/g, "");
+  function savePosition() {
+    if (!opened) return;
+    api
+      .savePosition(opened.book.id, {
+        chapter,
+        chapterChar: anchor.chars,
+        beforeChar: anchor.before ?? false,
+        chapterProgress: anchor.fraction ?? 0,
+        progress,
+      })
+      .catch((e) => console.error("position:", e));
+  }
+
+  /** A page has just come on screen. */
+  function shown() {
+    if (!pager) return;
+    measurePage();
+    anchor = pager.anchorOf(page);
+    shownAt = Date.now();
+    pageOnScreen = true;
+    session.touch();
+    savePosition();
   }
 
   /** Records the page that is on screen in the reading log (for Tidepool). */
   async function logPage() {
     if (!opened || !pageOnScreen) return;
     pageOnScreen = false;
-    const text = pageText(); // read before anything changes the page
+    const endedAt = Date.now();
+    const chars = countChars(pageText);
+    session.pageRead(chars, endedAt - shownAt);
     try {
       await api.logPage({
         bookId: opened.book.id,
         chapter,
         page,
         pagesInChapter: pages,
-        chars: [...text].length,
-        text,
+        chars,
+        text: pageText,
         startedAt: shownAt,
-        endedAt: Date.now(),
+        endedAt,
       });
     } catch (e) {
       console.error("reading log:", e);
-    }
-  }
-
-  function shown() {
-    shownAt = Date.now();
-    pageOnScreen = true;
-    if (opened) {
-      api.savePosition(opened.book.id, chapter, page / pages, progress).catch((e) => console.error("position:", e));
     }
   }
 
@@ -120,87 +172,228 @@
     await document.fonts.ready;
   }
 
-  async function openChapter(index: number, where: "start" | "end" | number) {
-    if (!opened || !content) return;
+  async function openChapter(index: number, at: Where) {
+    if (!opened || !content || !pager) return;
+    const seq = ++loadSeq;
+    const wasShown = pageOnScreen;
     void logPage();
     loading = true;
     error = "";
+    let replaced = false;
     try {
       const { fragment } = await loadChapter(opened.book.id, opened.spine[index]);
+      if (seq !== loadSeq || disposed) return;
       chapter = index;
       content.replaceChildren(fragment);
+      replaced = true;
+      pager.reindex();
       await settle(content);
-      layout();
-      page =
-        where === "start" ? 0 : where === "end" ? pages - 1 : Math.min(pages - 1, Math.max(0, Math.floor(where * pages + 1e-6)));
-      show();
+      // Leaving the reader mid-load must not lay out (and save a place from) a detached page.
+      if (seq !== loadSeq || disposed) return;
+      pager.markFigures();
+      pager.vertical = vertical;
+      pager.layout();
+      pages = pager.pages;
+      chapterTotal = pager.index?.total ?? 0;
+      chapterChars = countChars(pager.index?.slice(0, chapterTotal) ?? "");
+      if (at === "start") page = 0;
+      else if (at === "end") page = pages - 1;
+      else if ("anchor" in at) page = pager.pageOf(at.anchor);
+      else page = pager.pageOf({ chars: Math.round(at.fraction * chapterTotal), fraction: at.fraction });
+      pager.show(page);
       shown();
     } catch (e) {
-      error = String(e);
+      if (seq === loadSeq) {
+        error = String(e);
+        // The old page is still there and still being read: time it afresh.
+        if (!replaced && wasShown) {
+          shownAt = Date.now();
+          pageOnScreen = true;
+        }
+      }
     } finally {
-      loading = false;
+      if (seq === loadSeq) loading = false;
     }
+  }
+
+  function goToPage(n: number) {
+    if (!pager || n === page) return;
+    void logPage();
+    page = n;
+    pager.show(page);
+    shown();
   }
 
   async function next() {
     if (!opened || loading) return;
-    if (page < pages - 1) {
-      void logPage();
-      page += 1;
-      show();
-      shown();
-    } else if (chapter < opened.spine.length - 1) {
-      await openChapter(chapter + 1, "start");
-    }
+    if (page < pages - 1) goToPage(page + 1);
+    else if (chapter < opened.spine.length - 1) await openChapter(chapter + 1, "start");
   }
 
   async function prev() {
     if (!opened || loading) return;
-    if (page > 0) {
-      void logPage();
-      page -= 1;
-      show();
-      shown();
-    } else if (chapter > 0) {
-      await openChapter(chapter - 1, "end");
-    }
+    if (page > 0) goToPage(page - 1);
+    else if (chapter > 0) await openChapter(chapter - 1, "end");
   }
 
-  /** Re-paginates after a resize or a text change, staying at the same place. */
+  /** Jumps to a place, in this chapter or another. */
+  async function jump(toChapter: number, at: { anchor: Anchor } | { fraction: number }) {
+    if (!opened || !pager) return;
+    if (toChapter !== chapter || loading) return openChapter(toChapter, at);
+    const target =
+      "anchor" in at
+        ? pager.pageOf(at.anchor)
+        : pager.pageOf({ chars: Math.round(at.fraction * chapterTotal), fraction: at.fraction });
+    goToPage(target);
+  }
+
+  function seek(to: number) {
+    if (!opened) return;
+    const place = placeInBook(opened.spineSizes, to);
+    jump(place.chapter, { fraction: place.fraction });
+  }
+
+  function pickEntry(entry: TocEntry) {
+    contentsOpen = false;
+    drawerOpen = false;
+    jump(entry.chapter, { fraction: 0 });
+  }
+
+  /** Re-paginates after a resize or a text change, keeping the same place on screen. */
   async function relayout() {
-    if (!flow || loading || !opened) return;
-    const fraction = page / pages;
+    if (!flow || !pager || loading || !opened) return;
     await tick();
-    layout();
-    page = Math.min(pages - 1, Math.floor(fraction * pages + 1e-6));
-    show();
+    pager.vertical = vertical;
+    pager.layout();
+    pages = pager.pages;
+    page = pager.pageOf(anchor);
+    pager.show(page);
+    measurePage();
   }
 
   function setFont(size: number) {
-    fontSize = Math.min(40, Math.max(14, size));
+    setSetting("reader.fontSize", Math.min(FONT_MAX, Math.max(FONT_MIN, size)));
     relayout();
   }
 
-  function toggleVertical() {
-    vertical = !vertical;
+  function setFurigana(on: boolean) {
+    setSetting("reader.furigana", on);
     relayout();
+  }
+
+  function setVertical(v: boolean) {
+    if (v === vertical || !opened) return;
+    vertical = v;
+    api.setBookVertical(opened.book.id, v).catch((e) => console.error("layout:", e));
+    relayout();
+  }
+
+  async function toggleBookmark() {
+    if (!opened) return;
+    try {
+      if (bookmarks.length) {
+        const gone = new Set(bookmarks.map((b) => b.id));
+        await Promise.all([...gone].map((id) => api.deleteNote(id)));
+        notes = notes.filter((n) => !gone.has(n.id));
+      } else {
+        const note = await api.addNote({
+          bookId: opened.book.id,
+          kind: "bookmark",
+          chapter,
+          chapterChar: anchor.chars,
+          beforeChar: anchor.before ?? false,
+          progress,
+          excerpt: excerpt(pageText),
+          text: "",
+        });
+        notes = sortNotes([...notes, note]);
+      }
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
+  async function saveNote(text: string): Promise<boolean> {
+    if (!opened) return false;
+    try {
+      const note = await api.addNote({
+        bookId: opened.book.id,
+        kind: "note",
+        chapter,
+        chapterChar: anchor.chars,
+        beforeChar: anchor.before ?? false,
+        progress,
+        excerpt: excerpt(pageText),
+        text,
+      });
+      notes = sortNotes([...notes, note]);
+      return true;
+    } catch (e) {
+      error = String(e);
+      return false;
+    }
+  }
+
+  async function deleteNote(note: Note) {
+    try {
+      await api.deleteNote(note.id);
+      notes = notes.filter((n) => n.id !== note.id);
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
+  function jumpToNote(note: Note) {
+    jump(note.chapter, { anchor: { chars: note.chapterChar, before: note.beforeChar } });
+  }
+
+  function excerpt(text: string): string {
+    const flat = text.replace(/\s+/g, "");
+    return flat.length > 60 ? flat.slice(0, 60) + "…" : flat;
+  }
+
+  function sortNotes(list: Note[]): Note[] {
+    return list.sort((a, b) => a.chapter - b.chapter || a.chapterChar - b.chapterChar || a.createdAt - b.createdAt);
+  }
+
+  function toggleNotes() {
+    notesOpen = !notesOpen;
+    drawerOpen = false;
+  }
+
+  function toggleDrawer() {
+    drawerOpen = !drawerOpen;
+    notesOpen = false;
   }
 
   async function enterFocus() {
     ui.focus = true;
+    contentsOpen = false;
     await getCurrentWindow().setFullscreen(true).catch(() => {});
   }
 
   async function exitFocus() {
     ui.focus = false;
+    drawerOpen = false;
     await getCurrentWindow().setFullscreen(false).catch(() => {});
   }
 
+  function typing(target: EventTarget | null): boolean {
+    const el = target as HTMLElement | null;
+    return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
+  }
+
   function onKey(e: KeyboardEvent) {
-    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.key === "Escape" && ui.focus) {
+    session.touch();
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || typing(e.target)) return;
+    // While a Hachidori pop-up is open, its own keys (Escape, entry navigation) come first.
+    if (popupOpen) return;
+    if (e.key === "Escape") {
+      if (contentsOpen || notesOpen || drawerOpen) {
+        contentsOpen = notesOpen = drawerOpen = false;
+      } else if (ui.focus) exitFocus();
+      else return;
       e.preventDefault();
-      exitFocus();
       return;
     }
     if (e.key === "F11") {
@@ -211,12 +404,13 @@
     }
     const forward = vertical ? ["ArrowLeft", "ArrowDown", "PageDown", " "] : ["ArrowRight", "ArrowDown", "PageDown", " "];
     const back = vertical ? ["ArrowRight", "ArrowUp", "PageUp"] : ["ArrowLeft", "ArrowUp", "PageUp"];
-    if (forward.includes(e.key)) {
+    if (forward.includes(e.key) || back.includes(e.key)) {
       e.preventDefault();
-      next();
-    } else if (back.includes(e.key)) {
-      e.preventDefault();
-      prev();
+      // Reading from the keyboard: drop focus from the last control clicked, so
+      // its focus ring goes and Enter or Space can't press it by accident.
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      if (forward.includes(e.key)) next();
+      else prev();
     }
   }
 
@@ -239,12 +433,26 @@
     }
   }
 
+  // Hachidori's content script reports its pop-up (overlay mode, docs/overlay-mode.md).
+  function onPopupShown() {
+    if (!popupOpen) session.popups += 1;
+    popupOpen = true;
+  }
+  function onPopupHidden() {
+    popupOpen = false;
+  }
+
   onMount(() => {
     const id = route.url.searchParams.get("id");
     let observer: ResizeObserver | undefined;
     let stopCloseListener: (() => void) | undefined;
     let frame = 0;
+    const touch = () => session.touch();
     content?.addEventListener("click", onContentClick);
+    window.addEventListener("hachidori-popup-shown", onPopupShown);
+    window.addEventListener("hachidori-popup-hidden", onPopupHidden);
+    window.addEventListener("pointermove", touch, { passive: true });
+    window.addEventListener("pointerdown", touch, { passive: true });
 
     (async () => {
       if (!id) {
@@ -253,17 +461,32 @@
         return;
       }
       try {
-        opened = await api.openBook(id);
+        await loadSettings();
+        const book = await api.openBook(id);
+        if (disposed) return;
+        opened = book;
         vertical = opened.book.vertical;
         setDocumentTitle(opened.book.title);
+        api.listNotes(id).then((n) => (notes = sortNotes(n))).catch((e) => console.error("notes:", e));
+        api.hachidoriInfo().then((h) => (hachidori = h.supported && h.prepared)).catch(() => {});
         await tick();
-        const start = Math.min(Math.max(0, opened.book.chapter), opened.spine.length - 1);
-        await openChapter(start, opened.book.chapterProgress);
+        if (flow && content) pager = new Paginator(flow, content);
+        const b = opened.book;
+        const start = Math.min(Math.max(0, b.chapter), opened.spine.length - 1);
+        await openChapter(
+          start,
+          b.chapterChar === null
+            ? { fraction: b.chapterProgress }
+            : { anchor: { chars: b.chapterChar, before: b.beforeChar, fraction: b.chapterProgress } },
+        );
+        if (disposed) return;
+        session.start();
         observer = new ResizeObserver(() => {
           cancelAnimationFrame(frame);
           frame = requestAnimationFrame(() => relayout());
         });
-        if (flow) observer.observe(flow);
+        // The flow's own size is set by the paginator, so watch the page around it.
+        if (flow?.parentElement) observer.observe(flow.parentElement);
       } catch (e) {
         error = String(e);
         loading = false;
@@ -278,10 +501,16 @@
       .then((stop) => (stopCloseListener = stop));
 
     return () => {
+      disposed = true;
       observer?.disconnect();
       cancelAnimationFrame(frame);
       stopCloseListener?.();
+      session.stop();
       content?.removeEventListener("click", onContentClick);
+      window.removeEventListener("hachidori-popup-shown", onPopupShown);
+      window.removeEventListener("hachidori-popup-hidden", onPopupHidden);
+      window.removeEventListener("pointermove", touch);
+      window.removeEventListener("pointerdown", touch);
       void logPage();
       setDocumentTitle("");
       if (ui.focus) exitFocus();
@@ -291,42 +520,153 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#snippet displayControls(stacked: boolean)}
+  <DisplayControls
+    {vertical}
+    furigana={settings["reader.furigana"]}
+    bookmarked={bookmarks.length > 0}
+    {stacked}
+    onvertical={setVertical}
+    onfurigana={setFurigana}
+    onsmaller={() => setFont(settings["reader.fontSize"] - 2)}
+    onlarger={() => setFont(settings["reader.fontSize"] + 2)}
+    onbookmark={toggleBookmark}
+  />
+{/snippet}
+
 <div class="reader" class:focus={ui.focus}>
   {#if !ui.focus}
-    <div class="toolbar glass">
-      <button type="button" class="gel silver small" onclick={() => goto("/")}>‹ Library</button>
+    <div class="toolbar">
+      <button type="button" class="gel silver" onclick={() => goto("/")}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>Library
+      </button>
       <div class="where">
-        <b lang={opened?.book.language}>{opened?.book.title ?? ""}</b>
-        <span>Chapter {chapter + 1} of {opened?.spine.length ?? 1}</span>
+        <b {lang}>{title}</b>
+        <button type="button" class="chapter" {lang} aria-expanded={contentsOpen} onclick={() => (contentsOpen = !contentsOpen)}>
+          {where}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
+        </button>
+        {#if contentsOpen && opened}
+          <button type="button" class="scrim" aria-label="Close contents" onclick={() => (contentsOpen = false)}></button>
+          <div class="contents glass">
+            <span class="eyebrow">Contents</span>
+            <Contents toc={opened.toc} {chapter} {lang} onpick={pickEntry} />
+          </div>
+        {/if}
       </div>
       <div class="tools">
-        <button type="button" class="gel silver small" aria-pressed={vertical} onclick={toggleVertical} title="Switch between vertical and horizontal text">
-          {vertical ? "縦書き" : "横書き"}
+        {@render displayControls(false)}
+        <button type="button" class="gel toggle" aria-pressed={notesOpen} onclick={toggleNotes}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h10.5a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6zM6 3.5v17M9.5 8h5.5M9.5 11.5h5.5" /></svg>Notes
         </button>
-        <button type="button" class="gel silver small" onclick={() => setFont(fontSize - 2)} aria-label="Smaller text">A−</button>
-        <button type="button" class="gel silver small" onclick={() => setFont(fontSize + 2)} aria-label="Larger text">A+</button>
-        <button type="button" class="gel small" onclick={enterFocus} title="Full screen (F11)">Full screen</button>
+        <button type="button" class="gel" onclick={enterFocus} title="Full screen (F11)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>Full screen
+        </button>
       </div>
     </div>
   {/if}
 
-  <div class="page" onwheel={onWheel}>
-    <div class="flow" class:vertical bind:this={flow} style:--fs="{fontSize}px" lang={opened?.book.language || "ja"}>
-      <div class="content" bind:this={content}></div>
+  <div class="body">
+    <div class="main">
+      <div class="paper" onwheel={onWheel}>
+        {#if !ui.focus}<span class="runhead" {lang}>{title}{chapterName && chapterName !== title ? ` · ${chapterName}` : ""}</span>{/if}
+        {#if bookmarks.length}<span class="ribbon" aria-hidden="true"></span>{/if}
+        <div
+          class="flow"
+          class:vertical
+          class:no-furigana={!settings["reader.furigana"]}
+          bind:this={flow}
+          style:--fs="{settings['reader.fontSize']}px"
+          {lang}
+        >
+          <div class="content" bind:this={content}></div>
+        </div>
+        <button type="button" class="edge left" aria-label={vertical ? "Next page" : "Previous page"} onclick={() => (vertical ? next() : prev())}></button>
+        <button type="button" class="edge right" aria-label={vertical ? "Previous page" : "Next page"} onclick={() => (vertical ? prev() : next())}></button>
+        {#if ui.focus}
+          <div class="fabs">
+            <button type="button" class="fab gel silver" aria-label="Notes" title="Notes" aria-expanded={notesOpen} onclick={toggleNotes}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h10.5a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6zM6 3.5v17M9.5 8h5.5M9.5 11.5h5.5" /></svg>
+            </button>
+            <button type="button" class="fab gel silver" aria-label="Reader settings and stats" title="Reader settings and stats" aria-expanded={drawerOpen} onclick={toggleDrawer}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
+            </button>
+            <button type="button" class="fab gel silver" aria-label="Exit full screen" title="Exit full screen (Esc)" onclick={exitFocus}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></svg>
+            </button>
+          </div>
+          <div class="line" aria-hidden="true"><span style:width="{progress * 100}%"></span></div>
+          <span class="pct-corner">{pct}%</span>
+        {:else}
+          <span class="folio" title="Page in this chapter">{page + 1} / {pages}</span>
+        {/if}
+        {#if loading}<div class="loading">Loading…</div>{/if}
+        {#if error}
+          <div class="error glass" role="alert">
+            <p>{error}</p>
+            <button type="button" class="gel silver small" onclick={() => (error = "")}>Dismiss</button>
+          </div>
+        {/if}
+      </div>
+
+      {#if !ui.focus}
+        <div class="seekbar">
+          <span class="pct">{pct}%</span>
+          <input
+            type="range"
+            min="0"
+            max="1000"
+            value={Math.round(progress * 1000)}
+            aria-label="Position in the book"
+            onchange={(e) => seek(Number(e.currentTarget.value) / 1000)}
+          />
+          <span class="left" {lang}>{left}</span>
+        </div>
+      {/if}
     </div>
-    <button type="button" class="edge left" aria-label={vertical ? "Next page" : "Previous page"} onclick={() => (vertical ? next() : prev())}></button>
-    <button type="button" class="edge right" aria-label={vertical ? "Previous page" : "Next page"} onclick={() => (vertical ? prev() : next())}></button>
-    {#if loading}<div class="loading">Loading…</div>{/if}
-    {#if error}<div class="error glass" role="alert">{error}</div>{/if}
+
+    {#if !ui.focus}
+      <aside class="side">
+        <section class="card glass" aria-labelledby="session-title">
+          <h2 id="session-title" class="eyebrow">This session</h2>
+          <SessionStats {session} popups={hachidori} />
+        </section>
+      </aside>
+    {/if}
   </div>
 
-  <div class="status">
-    <div class="bar"><span style:width="{progress * 100}%"></span></div>
-    <span class="pages">{page + 1} / {pages}</span>
-  </div>
+  {#if drawerOpen && ui.focus && opened}
+    <ReaderPanel
+      {title}
+      {lang}
+      {where}
+      {progress}
+      {left}
+      {session}
+      popups={hachidori}
+      toc={opened.toc}
+      {chapter}
+      onseek={seek}
+      onpick={pickEntry}
+      onnotes={toggleNotes}
+      onclose={() => (drawerOpen = false)}
+      onexit={exitFocus}
+    >
+      {#snippet display()}{@render displayControls(true)}{/snippet}
+    </ReaderPanel>
+  {/if}
 
-  {#if ui.focus}
-    <button type="button" class="gel silver small exit" onclick={exitFocus}>Exit full screen</button>
+  {#if notesOpen && opened}
+    <NotesPanel
+      {title}
+      {lang}
+      {notes}
+      here="{where} · {pct}%"
+      {placeOf}
+      onsave={saveNote}
+      onjump={jumpToNote}
+      ondelete={deleteNote}
+      onclose={() => (notesOpen = false)}
+    />
   {/if}
 </div>
 
@@ -336,56 +676,199 @@
     inset: 0;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 12px 18px;
+    gap: 12px;
+    padding: 12px 18px 16px;
   }
   .reader.focus {
     padding: 0;
     gap: 0;
   }
+  svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
   .toolbar {
+    position: relative;
+    z-index: 20;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
-    padding: 8px 10px;
-    border-radius: 16px;
+    gap: 10px 12px;
+    padding: 6px 8px;
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.84), rgba(255, 255, 255, 0.6));
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    box-shadow: 0 10px 26px rgba(3, 58, 104, 0.14), inset 0 1px 0 #ffffff;
+    backdrop-filter: blur(18px) saturate(1.5);
   }
   .where {
-    flex: 1;
+    position: relative;
+    flex: 1 1 160px;
     min-width: 0;
     display: flex;
     flex-direction: column;
     line-height: 1.25;
   }
   .where b {
-    font-size: 14px;
+    font-family: var(--serif-ja);
+    font-size: 16px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .where span {
+  .chapter {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
     font-size: 12px;
-    color: var(--ink-soft);
+    color: #31506a;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chapter:hover {
+    color: var(--accent);
+  }
+  .chapter svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    border: 0;
+    background: transparent;
+    cursor: default;
+  }
+  .contents {
+    position: absolute;
+    z-index: 2;
+    top: calc(100% + 10px);
+    left: 0;
+    width: min(360px, 80vw);
+    max-height: 60vh;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    animation: pop 0.16s ease-out;
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.98);
+    }
   }
   .tools {
+    margin-left: auto;
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
   }
+  .tools > .gel {
+    height: 42px;
+  }
 
-  .page {
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 16px;
+  }
+  .main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .side {
+    flex: 0 0 280px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  @media (max-width: 1180px) {
+    .side {
+      display: none;
+    }
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 18px;
+  }
+  .card h2 {
+    margin: 0;
+  }
+
+  .paper {
     position: relative;
     flex: 1;
     min-height: 0;
     border-radius: 14px;
-    background: var(--paper);
+    background: linear-gradient(180deg, #fffefa 0%, #fbf6ea 100%);
     border: 1px solid rgba(255, 255, 255, 0.95);
     box-shadow: 0 18px 44px rgba(3, 58, 104, 0.22), inset 0 1px 0 #ffffff;
     overflow: hidden;
   }
-  .reader.focus .page {
+  .reader.focus .paper {
     border-radius: 0;
     border: 0;
     box-shadow: none;
+  }
+  .runhead {
+    position: absolute;
+    top: 18px;
+    left: 24px;
+    right: 72px;
+    font-size: 11.5px;
+    letter-spacing: 0.08em;
+    color: #6b5a44;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .folio {
+    position: absolute;
+    bottom: 14px;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 11.5px;
+    color: #6b5a44;
+    pointer-events: none;
+  }
+  .ribbon {
+    position: absolute;
+    top: 0;
+    right: 28px;
+    width: 22px;
+    height: 54px;
+    background: linear-gradient(180deg, #ff8a7a, #d9351f);
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+    filter: drop-shadow(0 2px 2px rgba(120, 20, 0, 0.3));
+    z-index: 3;
+  }
+  .reader.focus .ribbon {
+    right: 190px;
   }
 
   .flow {
@@ -401,7 +884,7 @@
     font-kerning: normal;
   }
   .reader.focus .flow {
-    inset: 64px 12%;
+    inset: 72px 12% 56px;
   }
   .flow.vertical {
     writing-mode: vertical-rl;
@@ -432,8 +915,28 @@
     height: var(--page-h);
     break-inside: avoid;
   }
+  /* A big picture on its own (see Paginator.markFigures): one page, centred. */
+  .flow :global(.figure) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    block-size: var(--page-block);
+    inline-size: 100%;
+    margin: 0;
+    padding: 0;
+    text-indent: 0;
+    break-before: column;
+    break-after: column;
+    break-inside: avoid;
+  }
+  .flow :global(img.figure) {
+    object-fit: contain;
+  }
   .flow :global(rt) {
     font-size: 0.5em;
+  }
+  .flow.no-furigana :global(rt) {
+    display: none;
   }
   .flow :global(:is(.tcy, .tate-chu-yoko)) {
     text-combine-upright: all;
@@ -479,7 +982,52 @@
     opacity: 1;
   }
   .reader.focus .edge {
-    width: 12%;
+    width: 10%;
+  }
+
+  .fabs {
+    position: absolute;
+    z-index: 6;
+    top: 14px;
+    right: 16px;
+    display: flex;
+    gap: 8px;
+  }
+  .fab {
+    width: 46px;
+    height: 46px;
+    padding: 0;
+    opacity: 0.8;
+    transition: opacity 0.2s ease;
+  }
+  .fab:hover,
+  .fab:focus-visible,
+  .fab[aria-expanded="true"] {
+    opacity: 1;
+  }
+  .fab svg {
+    width: 20px;
+    height: 20px;
+  }
+  .line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: rgba(10, 70, 120, 0.1);
+  }
+  .line span {
+    display: block;
+    height: 100%;
+    background: linear-gradient(90deg, #2aa3e6, #6fd544);
+  }
+  .pct-corner {
+    position: absolute;
+    right: 18px;
+    bottom: 14px;
+    font-size: 12px;
+    color: #6b5a44;
   }
 
   .loading {
@@ -492,6 +1040,7 @@
   }
   .error {
     position: absolute;
+    z-index: 8;
     left: 50%;
     top: 40%;
     transform: translate(-50%, -50%);
@@ -499,53 +1048,34 @@
     padding: 16px 22px;
     color: #7a1f0c;
   }
+  .error p {
+    margin: 0 0 10px;
+  }
 
-  .status {
+  .seekbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
-    padding: 0 6px;
-  }
-  .reader.focus .status {
-    position: absolute;
-    left: 12%;
-    right: 12%;
-    bottom: 20px;
-  }
-  .bar {
-    flex: 1;
-    height: 6px;
+    gap: 6px 16px;
+    padding: 4px 20px;
     border-radius: 999px;
-    overflow: hidden;
-    background: rgba(255, 255, 255, 0.55);
-    border: 1px solid rgba(255, 255, 255, 0.9);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.84), rgba(255, 255, 255, 0.6));
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    box-shadow: 0 10px 26px rgba(3, 58, 104, 0.12), inset 0 1px 0 #ffffff;
+    backdrop-filter: blur(18px) saturate(1.5);
   }
-  .reader.focus .bar {
-    background: rgba(11, 42, 69, 0.08);
-    border-color: transparent;
+  .seekbar .pct {
+    min-width: 44px;
+    font-family: var(--round);
+    font-weight: 800;
+    font-size: 18px;
   }
-  .bar span {
-    display: block;
-    height: 100%;
-    background: var(--gel-blue);
+  .seekbar input {
+    flex: 1 1 200px;
+    min-width: 0;
   }
-  .pages {
-    min-width: 64px;
-    text-align: right;
-    font-size: 12px;
-    font-weight: 700;
-    color: #063f6b;
-  }
-  .exit {
-    position: absolute;
-    top: 14px;
-    right: 16px;
-    z-index: 5;
-    opacity: 0.35;
-    transition: opacity 0.2s ease;
-  }
-  .exit:hover,
-  .exit:focus-visible {
-    opacity: 1;
+  .seekbar .left {
+    font-size: 13px;
+    color: #31506a;
   }
 </style>

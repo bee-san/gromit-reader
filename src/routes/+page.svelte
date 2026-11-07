@@ -3,15 +3,15 @@
   import { goto } from "$app/navigation";
   import { open } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { api, bookUrl, type Book, type HachidoriInfo } from "$lib/api";
+  import { api, bookUrl, type Book } from "$lib/api";
   import { setDocumentTitle } from "$lib/ui.svelte";
+  import HachidoriStatus from "$lib/HachidoriStatus.svelte";
 
   let books = $state<Book[]>([]);
   let errors = $state<string[]>([]);
   let busy = $state(false);
   let dragging = $state(false);
   let loaded = $state(false);
-  let hachidori = $state<HachidoriInfo | null>(null);
   let logPath = $state("");
   let brokenCovers = $state<Record<string, boolean>>({});
 
@@ -25,22 +25,33 @@
     }
   }
 
-  async function importPaths(paths: string[]) {
+  /** Adds books to the library; returns the ones added. */
+  async function importPaths(paths: string[]): Promise<Book[]> {
     const epubs = paths.filter((p) => p.toLowerCase().endsWith(".epub"));
     if (epubs.length === 0) {
       errors = ["Only EPUB files can be added for now."];
-      return;
+      return [];
     }
     busy = true;
     try {
       const outcome = await api.importBooks(epubs);
       errors = outcome.errors;
       await refresh();
+      return outcome.books;
     } catch (e) {
       errors = [String(e)];
+      return [];
     } finally {
       busy = false;
     }
+  }
+
+  /** Books named on the command line ("Open with Gromit Reader") are added and the first one opened. */
+  async function openLaunchFiles() {
+    const files = await api.takeLaunchFiles().catch(() => []);
+    if (files.length === 0) return;
+    const added = await importPaths(files);
+    if (added.length > 0 && errors.length === 0) read(added[0]);
   }
 
   async function addBooks() {
@@ -59,8 +70,7 @@
 
   onMount(() => {
     setDocumentTitle("");
-    refresh();
-    api.hachidoriInfo().then((h) => (hachidori = h)).catch(() => {});
+    refresh().then(openLaunchFiles);
     api.readingLogPath().then((p) => (logPath = p)).catch(() => {});
     let unlisten: (() => void) | undefined;
     getCurrentWebview()
@@ -85,14 +95,7 @@
       <span class="count">{books.length} {books.length === 1 ? "book" : "books"}</span>
     </div>
     <div class="actions">
-      {#if hachidori}
-        {#if hachidori.prepared}
-          <span class="chip" title="Hachidori pop-ups work in the reader. Hold Shift over a word."><span class="dot"></span>Hachidori {hachidori.version}</span>
-          <button type="button" class="gel silver small" onclick={() => api.openHachidoriSettings().catch((e) => (errors = [String(e)]))}>Hachidori settings</button>
-        {:else}
-          <span class="chip" title="Run npm run prepare:hachidori, then restart Gromit Reader."><span class="dot off"></span>Hachidori not set up</span>
-        {/if}
-      {/if}
+      <HachidoriStatus />
       <button type="button" class="gel green" onclick={addBooks} disabled={busy}>
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" /></svg>
         {busy ? "Adding…" : "Add books"}

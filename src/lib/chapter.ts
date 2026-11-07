@@ -69,19 +69,32 @@ function clean(root: Element, bookId: string, path: string) {
   }
 }
 
-function countChars(root: Node): number {
-  let n = 0;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.parentElement?.closest("rt, rp")) continue;
-    n += [...(node.nodeValue ?? "").replace(/\s+/g, "")].length;
+/**
+ * Marks the elements that hold nothing but one picture (an illustration page,
+ * a colour plate) with data-figure, so the reader can give big ones a page of
+ * their own. A picture with text beside it, such as a gaiji character image
+ * inside a sentence, is left alone.
+ */
+function markFigures(root: Element) {
+  for (const picture of Array.from(root.querySelectorAll("img, svg"))) {
+    if (picture.parentElement?.closest("svg")) continue;
+    let holder: Element = picture;
+    // Climb while the parent holds only this picture and whitespace.
+    while (
+      holder.parentElement &&
+      holder.parentElement !== root &&
+      holder.parentElement.querySelectorAll("img, svg").length === 1 &&
+      !(holder.parentElement.textContent ?? "").trim()
+    ) {
+      holder = holder.parentElement;
+    }
+    const alone = holder !== picture || !(picture.parentElement?.textContent ?? "").trim();
+    if (alone) holder.setAttribute("data-figure", "");
   }
-  return n;
 }
 
 export interface Chapter {
   fragment: DocumentFragment;
-  chars: number;
 }
 
 export async function loadChapter(bookId: string, path: string): Promise<Chapter> {
@@ -94,7 +107,8 @@ export async function loadChapter(bookId: string, path: string): Promise<Chapter
   }
   const body = doc.body ?? doc.documentElement;
   clean(body, bookId, path);
+  markFigures(body);
   const fragment = document.createDocumentFragment();
   for (const node of Array.from(body.childNodes)) fragment.append(document.importNode(node, true));
-  return { fragment, chars: countChars(fragment) };
+  return { fragment };
 }

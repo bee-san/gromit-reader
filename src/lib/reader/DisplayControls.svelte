@@ -1,0 +1,81 @@
+<script lang="ts">
+  interface Props {
+    vertical: boolean;
+    furigana: boolean;
+    bookmarked: boolean;
+    /** Lay out for the drawer: full-width rows. */
+    stacked?: boolean;
+    onvertical: (vertical: boolean) => void;
+    onfurigana: (furigana: boolean) => void;
+    onsmaller: () => void;
+    onlarger: () => void;
+    onbookmark: () => void;
+  }
+  let { vertical, furigana, bookmarked, stacked = false, onvertical, onfurigana, onsmaller, onlarger, onbookmark }: Props =
+    $props();
+</script>
+
+<div class="display" class:stacked>
+  <div class="seg layout" role="group" aria-label="Text direction">
+    <button type="button" class="gel toggle" lang="ja" aria-pressed={vertical} onclick={() => onvertical(true)}>縦書き</button>
+    <button type="button" class="gel toggle" lang="ja" aria-pressed={!vertical} onclick={() => onvertical(false)}>横書き</button>
+  </div>
+  <div class="row">
+    <button type="button" class="gel toggle furigana" aria-pressed={furigana} onclick={() => onfurigana(!furigana)}>
+      <ruby lang="ja">字<rt>じ</rt></ruby>Furigana
+    </button>
+    <div class="seg" role="group" aria-label="Text size">
+      <button type="button" class="gel" aria-label="Smaller text" onclick={onsmaller}>A−</button>
+      <button type="button" class="gel big" aria-label="Larger text" onclick={onlarger}>A+</button>
+    </div>
+    <button type="button" class="gel toggle mark" aria-pressed={bookmarked} aria-label="Bookmark this page" title="Bookmark this page" onclick={onbookmark}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h11v17L12 16.5l-5.5 4z" fill={bookmarked ? "#e2442a" : "none"} /></svg>
+    </button>
+  </div>
+</div>
+
+<style>
+  .display,
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .stacked {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .stacked .layout .gel {
+    flex: 1;
+  }
+  .stacked .furigana {
+    flex: 1 1 auto;
+  }
+  .gel {
+    height: 42px;
+  }
+  .seg .gel {
+    height: 36px;
+  }
+  .big {
+    font-size: 16px;
+  }
+  .furigana ruby {
+    font-weight: 700;
+  }
+  .furigana rt {
+    font-size: 9px;
+  }
+  .mark {
+    width: 42px;
+    padding: 0;
+  }
+  .mark svg {
+    width: 20px;
+    height: 20px;
+    stroke: #0b2a45;
+    stroke-width: 2;
+    stroke-linejoin: round;
+  }
+</style>

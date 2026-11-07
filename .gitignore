@@ -12,3 +12,4 @@ vite.config.ts.timestamp-*
 # Hachidori copy made by scripts/prepare-hachidori.mjs
 /src-tauri/extensions/
 /src-tauri/hachidori.json
+/src-tauri/.hachidori-old-*

@@ -10,6 +10,7 @@ use std::path::Path;
 pub type Archive = zip::ZipArchive<BufReader<File>>;
 
 const DC: &str = "http://purl.org/dc/elements/1.1/";
+const OPS: &str = "http://www.idpf.org/2007/ops";
 
 pub struct EpubInfo {
     pub title: String,
@@ -18,6 +19,20 @@ pub struct EpubInfo {
     pub vertical: bool,
     pub cover: Option<String>,
     pub spine: Vec<String>,
+    /// Each spine item's unpacked size in bytes, for weighting progress.
+    pub spine_sizes: Vec<u64>,
+    pub toc: Vec<TocEntry>,
+}
+
+/// One table-of-contents entry that points into the reading order.
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TocEntry {
+    pub title: String,
+    /// Index into the spine.
+    pub chapter: usize,
+    /// 0 for top-level entries.
+    pub depth: usize,
 }
 
 pub fn open(path: &Path) -> Result<Archive> {
@@ -77,6 +92,74 @@ struct Item {
     properties: String,
 }
 
+fn dir_of(path: &str) -> &str {
+    path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("")
+}
+
+/// The text inside an element, with runs of whitespace collapsed.
+fn text_of(node: roxmltree::Node<'_, '_>) -> String {
+    let mut out = String::new();
+    for t in node.descendants().filter(|n| n.is_text()) {
+        if t.ancestors().any(|a| matches!(a.tag_name().name(), "rt" | "rp")) {
+            continue;
+        }
+        out.push_str(t.text().unwrap_or(""));
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The EPUB 3 navigation document's table of contents, as (title, href in the book, depth).
+fn nav_toc(text: &str, nav_path: &str) -> Option<Vec<(String, String, usize)>> {
+    let doc = parse_xml(text).ok()?;
+    let navs: Vec<_> = doc.descendants().filter(|n| n.tag_name().name() == "nav").collect();
+    let nav = navs
+        .iter()
+        .find(|n| n.attribute((OPS, "type")).is_some_and(|t| t.split_whitespace().any(|t| t == "toc")))
+        .or_else(|| navs.first())?;
+    let mut out = Vec::new();
+    for a in nav.descendants().filter(|n| n.tag_name().name() == "a") {
+        let Some(href) = a.attribute("href") else { continue };
+        let depth = a.ancestors().filter(|n| n.tag_name().name() == "ol").count().saturating_sub(1);
+        out.push((text_of(a), resolve(dir_of(nav_path), href), depth));
+    }
+    Some(out)
+}
+
+/// The EPUB 2 NCX table of contents, as (title, href in the book, depth).
+fn ncx_toc(text: &str, ncx_path: &str) -> Option<Vec<(String, String, usize)>> {
+    let doc = parse_xml(text).ok()?;
+    let mut out = Vec::new();
+    for point in doc.descendants().filter(|n| n.tag_name().name() == "navPoint") {
+        let title = point
+            .children()
+            .find(|n| n.tag_name().name() == "navLabel")
+            .map(text_of)
+            .unwrap_or_default();
+        let Some(src) = point
+            .children()
+            .find(|n| n.tag_name().name() == "content")
+            .and_then(|n| n.attribute("src"))
+        else {
+            continue;
+        };
+        let depth = point.ancestors().filter(|n| n.tag_name().name() == "navPoint").count() - 1;
+        out.push((title, resolve(dir_of(ncx_path), src), depth));
+    }
+    Some(out)
+}
+
+/// Keeps the entries that point at a spine item, in reading order.
+fn toc_for_spine(entries: Vec<(String, String, usize)>, spine: &[String]) -> Vec<TocEntry> {
+    entries
+        .into_iter()
+        .filter(|(title, _, _)| !title.is_empty())
+        .filter_map(|(title, href, depth)| {
+            let chapter = spine.iter().position(|s| *s == href)?;
+            Some(TocEntry { title, chapter, depth })
+        })
+        .collect()
+}
+
 pub fn parse(path: &Path) -> Result<EpubInfo> {
     let mut archive = open(path)?;
 
@@ -126,6 +209,7 @@ pub fn parse(path: &Path) -> Result<EpubInfo> {
     }
 
     let spine_node = opf.descendants().find(|n| n.tag_name().name() == "spine");
+    let ncx_id = spine_node.and_then(|n| n.attribute("toc")).map(str::to_string);
     let direction = spine_node
         .and_then(|n| n.attribute("page-progression-direction"))
         .unwrap_or("")
@@ -170,6 +254,34 @@ pub fn parse(path: &Path) -> Result<EpubInfo> {
                 .map(|(_, i)| i.href.clone())
         });
 
+    let spine_sizes = spine
+        .iter()
+        .map(|href| archive.by_name(href).map(|e| e.size()).unwrap_or(0))
+        .collect();
+
+    // The table of contents: EPUB 3's navigation document, else EPUB 2's NCX.
+    let nav = items
+        .values()
+        .find(|i| i.properties.split_whitespace().any(|p| p == "nav"))
+        .map(|i| i.href.clone());
+    let ncx = ncx_id
+        .and_then(|id| items.get(&id))
+        .or_else(|| items.values().find(|i| i.media_type == "application/x-dtbncx+xml"))
+        .map(|i| i.href.clone());
+    let mut toc = Vec::new();
+    if let Some(nav) = nav {
+        if let Ok(text) = read_text(&mut archive, &nav) {
+            toc = toc_for_spine(nav_toc(&text, &nav).unwrap_or_default(), &spine);
+        }
+    }
+    if toc.is_empty() {
+        if let Some(ncx) = ncx {
+            if let Ok(text) = read_text(&mut archive, &ncx) {
+                toc = toc_for_spine(ncx_toc(&text, &ncx).unwrap_or_default(), &spine);
+            }
+        }
+    }
+
     // Trust the book's own language tag; when it has none, guess from the text.
     if language.is_empty() || language.eq_ignore_ascii_case("und") {
         language = guess_language(&mut archive, &spine);
@@ -192,6 +304,8 @@ pub fn parse(path: &Path) -> Result<EpubInfo> {
         vertical,
         cover,
         spine,
+        spine_sizes,
+        toc,
     })
 }
 
@@ -286,7 +400,72 @@ pub fn mime_for(name: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve;
+    use super::*;
+
+    /// Parses a real book: GROMIT_TEST_EPUB=/path/to/book.epub cargo test -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn parses_a_real_book() {
+        let path = std::env::var("GROMIT_TEST_EPUB").expect("set GROMIT_TEST_EPUB");
+        let info = parse(Path::new(&path)).unwrap();
+        println!("{} / {} / {} / vertical {}", info.title, info.author, info.language, info.vertical);
+        println!("cover {:?}; {} spine items, {} bytes", info.cover, info.spine.len(), info.spine_sizes.iter().sum::<u64>());
+        for e in &info.toc {
+            println!("{}{} → {} ({})", "  ".repeat(e.depth), e.title, e.chapter, info.spine[e.chapter]);
+        }
+        let id = partial_md5(Path::new(&path)).unwrap();
+        println!("partial md5 {id}");
+        // The shape open_book returns, for the browser preview harness.
+        let opened = serde_json::json!({
+            "book": {
+                "id": id, "path": path, "title": info.title, "author": info.author,
+                "language": info.language, "vertical": info.vertical, "cover": info.cover,
+                "spineLen": info.spine.len(), "addedAt": 0, "lastOpenedAt": null,
+                "chapter": 0, "chapterChar": null, "chapterProgress": 0.0, "progress": 0.0
+            },
+            "spine": info.spine, "spineSizes": info.spine_sizes, "toc": info.toc, "charsPerHour": null
+        });
+        println!("BOOK_JSON {opened}");
+    }
+
+    #[test]
+    fn reads_tables_of_contents() {
+        let spine = vec!["OEBPS/text/cover.xhtml".to_string(), "OEBPS/text/ch1.xhtml".into(), "OEBPS/text/ch2.xhtml".into()];
+        let nav = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+<nav epub:type="landmarks"><ol><li><a href="text/cover.xhtml">Cover</a></li></ol></nav>
+<nav epub:type="toc"><ol>
+  <li><a href="text/ch1.xhtml">第一章　<ruby>猫<rt>ねこ</rt></ruby></a>
+    <ol><li><a href="text/ch1.xhtml#s2">一の二</a></li></ol></li>
+  <li><a href="text/ch2.xhtml#top">第二章</a></li>
+  <li><a href="text/missing.xhtml">Not in the spine</a></li>
+</ol></nav></body></html>"#;
+        let toc = toc_for_spine(nav_toc(nav, "OEBPS/nav.xhtml").unwrap(), &spine);
+        assert_eq!(
+            toc,
+            vec![
+                TocEntry { title: "第一章 猫".into(), chapter: 1, depth: 0 },
+                TocEntry { title: "一の二".into(), chapter: 1, depth: 1 },
+                TocEntry { title: "第二章".into(), chapter: 2, depth: 0 },
+            ]
+        );
+
+        let ncx = r#"<?xml version="1.0"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>
+  <navPoint id="a"><navLabel><text>表紙</text></navLabel><content src="text/cover.xhtml"/>
+    <navPoint id="b"><navLabel><text> 第一章 </text></navLabel><content src="text/ch1.xhtml"/></navPoint>
+  </navPoint>
+</navMap></ncx>"#;
+        let toc = toc_for_spine(ncx_toc(ncx, "OEBPS/toc.ncx").unwrap(), &spine);
+        assert_eq!(
+            toc,
+            vec![
+                TocEntry { title: "表紙".into(), chapter: 0, depth: 0 },
+                TocEntry { title: "第一章".into(), chapter: 1, depth: 1 },
+            ]
+        );
+    }
 
     #[test]
     fn resolves_relative_hrefs() {
