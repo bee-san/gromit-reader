@@ -479,8 +479,8 @@
     return () => {
       disposed = true;
       clearTimeout(autoTimer);
-      flushLog();
       music.dispose();
+      flushLog();
       setDocumentTitle("");
     };
   });

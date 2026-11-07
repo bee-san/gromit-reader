@@ -559,10 +559,10 @@
       disposed = true;
       observer.disconnect();
       clearTimeout(idleTimer);
+      music.dispose();
       clearInterval(pushTimer);
       pushPosition();
       logPage();
-      music.dispose();
       pdfTask?.destroy();
       setDocumentTitle("");
       if (ui.focus) exitFocus();
@@ -838,6 +838,8 @@
     gap: 8px;
     width: 300px;
     padding: 12px 14px 10px;
+    /* Over the page, more opaque than other glass, so the small text reads over the panel lines. */
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.88));
   }
   .mtext {
     display: flex;
