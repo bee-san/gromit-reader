@@ -197,6 +197,109 @@ export interface MoeSeries {
   damaged_volumes?: number;
   titles?: { native?: string; romaji?: string; english?: string };
   community?: { score?: number; tags?: string[]; genres?: string[] };
+  /** jiten.moe's deck for the series, once Gromit has fetched jiten's manga (null: jiten doesn't have it). */
+  jiten?: MoeJiten | null;
+  /** AniList's numbers, through jiten's link or a title search. */
+  anilist?: { id: number; members: number; favourites: number; meanScore: number | null } | null;
+  /** False for an edition shown under another (HD Scan, Upscaled…); the lead lists them. */
+  lead?: boolean;
+  editions?: string[];
+  /** Difficulty for you: at or below your level, a stretch, or hard. */
+  band?: Band | null;
+  /** The For you score (null: not scored). */
+  forYou?: number | null;
+}
+
+export type Band = "easy" | "stretch" | "hard";
+
+export interface MoeJiten {
+  deckId: number;
+  /** jiten's difficulty, 0–5. */
+  difficulty: number | null;
+  /** The share of its words you know, in percent (with a jiten key). */
+  coverage: number | null;
+  uniqueCoverage: number | null;
+  newWordsPerPage: number | null;
+  /** Place in jiten's popularity order among learners, 1 first. */
+  learnerRank: number;
+  inLists: number;
+  uniqueWords: number;
+}
+
+export interface RecWeights {
+  taste: number;
+  similar: number;
+  fit: number;
+  quality: number;
+}
+
+/** What the For you score is built from: your level, the target and the learned weights. */
+export interface RecModel {
+  level: number;
+  target: number;
+  stretch: number;
+  weights: RecWeights;
+}
+
+export type AnchorSource = "tidepool" | "jitenList" | "gromit" | "notForMe";
+
+/** One of the three For you picks. */
+export interface RecPick {
+  series: string;
+  slot: "best" | "also" | "different";
+  score: number;
+  parts: RecWeights;
+  band: Band | null;
+  because: { title: string; source: AnchorSource; hours: number | null; mediaType: number; similar: boolean } | null;
+  tags: string[];
+}
+
+export interface ForYou extends Partial<RecModel> {
+  ready: boolean;
+  picks: RecPick[];
+  anchors?: number;
+}
+
+/** What came of sending Anki's words to jiten once. */
+export interface AnkiSent {
+  at: number;
+  /** Every card the search finds, rather than only those reviewed since the last send. */
+  full: boolean;
+  /** Cards Anki's search found, and the distinct words sent. */
+  cards: number;
+  words: number;
+  imported: number;
+  updated: number;
+  skipped: number;
+  reviewLogs: number;
+  /** Some of the words jiten doesn't have. */
+  unknown: string[];
+  error: string | null;
+}
+
+/** The background fetch of jiten's and AniList's data, which sends Anki's words to jiten first when that's due. */
+export interface RecsStatus {
+  hasKey: boolean;
+  tidepool: boolean;
+  decksFetchedAt: number | null;
+  stale: boolean;
+  /** Steps: anki, send and coverage (sending Anki's words), then jiten, anilist, anchors and search. */
+  job: { running: boolean; step: string; done: number; total: number; error: string | null; finishedAt: number | null };
+  anki: { last: AnkiSent | null; okAt: number; fullAt: number };
+}
+
+export interface RecsProfile extends RecModel {
+  anchors: { title: string; source: AnchorSource; hours: number | null; status: number | null; mediaType: number; difficulty: number | null; coverage: number | null; weight: number }[];
+  tags: [string, number][];
+}
+
+/** Your known words on jiten, and when it last worked out your coverage. */
+export interface JitenAccount {
+  young: number;
+  mature: number;
+  mastered: number;
+  coverageRefreshedAt: string | null;
+  coverageDirty: boolean;
 }
 
 export interface MoeVolume {
@@ -356,7 +459,21 @@ export const api = {
   ocrImage: (id: string, page: number, image: string) => call<TextPage>("ocr_image", { id, page, image }),
   ocrStatus: () => call<OcrStatus>("ocr_status"),
   /** The catalog as last fetched, however old (the page refreshes it when stale), or fetched now with `refresh`. */
-  moeLibrary: (refresh = false) => call<{ series: MoeSeries[]; fetchedAt: number }>("moe_library", { refresh }),
+  moeLibrary: (refresh = false) => call<{ series: MoeSeries[]; fetchedAt: number; model: RecModel | null }>("moe_library", { refresh }),
+  /** The background fetch of jiten's and AniList's data for the catalog. */
+  recsStatus: () => call<RecsStatus>("recs_status"),
+  /** Starts that fetch when the data is stale, or now with `force`; `anki` sends Anki's words to jiten now, not only when a week has passed. */
+  recsRefresh: (force = false, anki = false) => call<{ started: boolean; job: RecsStatus["job"] }>("recs_refresh", { force, anki }),
+  /** The three For you picks; `offset` pages through further ones. */
+  recsForYou: (offset = 0) => call<ForYou>("recs_for_you", { offset }),
+  /** Something done with a pick, which the suggestions learn from. */
+  recsEvent: (series: string, kind: "opened" | "dismissed") => call<void>("recs_event", { series, kind }),
+  /** Forgets what the suggestions learned, and the titles dismissed. */
+  recsReset: () => call<void>("recs_reset"),
+  recsProfile: () => call<RecsProfile | null>("recs_profile"),
+  jitenAccount: () => call<JitenAccount>("jiten_account"),
+  /** Asks jiten to work out your coverage again. */
+  jitenRefreshCoverage: () => call<void>("jiten_refresh_coverage"),
   /** Likewise for one series. */
   moeSeries: (name: string, refresh = false) => call<MoeSeriesDetail>("moe_series", { name, refresh }),
   /** Queues a volume's download; it joins the library, as `title`, when it's done. */

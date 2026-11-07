@@ -94,6 +94,15 @@ CREATE TABLE ocr_pages (            -- text found on comic and scanned-PDF pages
   created_at INTEGER NOT NULL,
   PRIMARY KEY (book_id, page)
 );
+", "
+CREATE TABLE rec_events (           -- the catalog's For you picks, and what you did with them
+  id     INTEGER PRIMARY KEY,
+  at     INTEGER NOT NULL,          -- unix ms
+  series TEXT NOT NULL,             -- the mokuro.moe series
+  kind   TEXT NOT NULL CHECK (kind IN ('shown', 'opened', 'added', 'dismissed')),
+  data   TEXT                       -- JSON; for 'shown': the slot, the score's parts, difficulty and target
+);
+CREATE INDEX rec_events_by_series ON rec_events (series, at);
 "];
 
 const LOG_MIGRATIONS: &[&str] = &["
@@ -362,6 +371,16 @@ pub struct TimeBucket {
     /// 0 morning (5–12), 1 afternoon (12–17), 2 evening (17–22), 3 night.
     pub part: i64,
     pub seconds: i64,
+}
+
+/// Something the catalog's For you row showed, or something you did with a pick.
+#[derive(Clone, Debug)]
+pub struct RecEvent {
+    pub at: i64,
+    pub series: String,
+    /// shown, opened, added or dismissed.
+    pub kind: String,
+    pub data: Option<String>,
 }
 
 /// The reading-time rule shared by every statistic: pages shown for under 2 s
@@ -873,6 +892,43 @@ impl Db {
             Some(s) => Some(s),
             None => speed("", &[])?,
         })
+    }
+
+    /// Every For you event, oldest first.
+    pub fn rec_events(&self) -> Result<Vec<RecEvent>> {
+        let conn = self.library()?;
+        let mut stmt = conn.prepare("SELECT at, series, kind, data FROM rec_events ORDER BY at, id")?;
+        let rows = stmt
+            .query_map([], |r| Ok(RecEvent { at: r.get(0)?, series: r.get(1)?, kind: r.get(2)?, data: r.get(3)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn add_rec_event(&self, series: &str, kind: &str, data: Option<&str>) -> Result<()> {
+        self.library()?.execute(
+            "INSERT INTO rec_events (at, series, kind, data) VALUES (?1, ?2, ?3, ?4)",
+            params![now_ms(), series, kind, data],
+        )?;
+        Ok(())
+    }
+
+    /// Forgets everything the suggestions learned (and the titles dismissed).
+    pub fn clear_rec_events(&self) -> Result<()> {
+        self.library()?.execute("DELETE FROM rec_events", [])?;
+        Ok(())
+    }
+
+    /// Pages read in any of these books since a moment (unix ms).
+    pub fn pages_since(&self, book_ids: &[String], since: i64) -> Result<i64> {
+        if book_ids.is_empty() {
+            return Ok(0);
+        }
+        let conn = self.log()?;
+        let marks = vec!["?"; book_ids.len()].join(", ");
+        let sql = format!("SELECT COUNT(*) FROM pages_read WHERE started_at > ?1 AND book_id IN ({marks})");
+        let mut values: Vec<&dyn rusqlite::ToSql> = vec![&since];
+        values.extend(book_ids.iter().map(|id| id as &dyn rusqlite::ToSql));
+        Ok(conn.query_row(&sql, values.as_slice(), |r| r.get(0))?)
     }
 
     pub fn log_page(&self, page: &PageRead) -> Result<()> {

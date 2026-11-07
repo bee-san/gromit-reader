@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
-  import { api, type OcrStatus } from "$lib/api";
+  import { api, type JitenAccount, type OcrStatus, type RecsStatus } from "$lib/api";
   import { ensureOcrModel, downloadPercent } from "$lib/manga/ocrModel";
   import { updates, checkForUpdates, installUpdate, loadVersion } from "$lib/updates.svelte";
   import { strings, i18n, ago } from "$lib/i18n.svelte";
@@ -151,6 +151,44 @@
       logPagesSub: "Book, page, text and time go into a local database Tidepool can read. Insights uses it too.",
       logFile: "Reading log file",
       show: "Show in folder",
+      // jiten.moe
+      jitenSub: "How hard each manga in the catalog is, how much of it you know, and its For you picks.",
+      jitenKey: "API key",
+      jitenKeySub: "Make one on jiten.moe under Settings → API. Gromit sends it only to jiten.moe.",
+      noKey: "No key",
+      keyOk: "Connected",
+      known: (n: string) => `jiten knows ${n} of your words`,
+      knownSub: (young: string, mature: string, mastered: string, when: string) => `${young} young · ${mature} mature · ${mastered} mastered · coverage counted ${when}`,
+      countAgain: "Count again",
+      countQueued: "jiten is counting your coverage again. The catalog shows it within a few minutes.",
+      ankiSync: "Send my Anki words to jiten each week",
+      ankiSyncSub: "Reviewed cards only. jiten keeps whichever side you studied last, so nothing is lost by sending again.",
+      sendNow: "Send now",
+      step: {
+        anki: (d: string, n: string) => `Reading your cards from Anki · ${d} of ${n}`,
+        send: (d: string, n: string) => `Sending words to jiten · ${d} of ${n}`,
+        coverage: () => "jiten is counting your coverage again…",
+      } as Record<string, (d: string, n: string) => string>,
+      lastSent: (when: string, words: string, imported: string, updated: string, skipped: string) =>
+        `Sent ${when} · ${words} words: ${imported} new to jiten, ${updated} updated, ${skipped} skipped`,
+      nothingNew: (when: string) => `Sent ${when} · no cards reviewed since the send before`,
+      noCards: (when: string) => `Tried ${when} · the Anki search found no reviewed cards`,
+      ankiToJiten: "Anki → jiten",
+      picks: "For you",
+      lastFailed: (when: string, e: string) => `The send ${when} failed: ${e}`,
+      unknown: (n: number) => `Words jiten doesn't have (${n}${n >= 30 ? "+" : ""})`,
+      whichCards: "Which cards",
+      ankiQuery: "Anki search",
+      wordField: "Word field",
+      readingField: "Reading field",
+      whichCardsSub: "Leave the reading field empty to send words without readings. A new search sends every card it finds again.",
+      busy: "The catalog's data is being fetched. Try again in a minute.",
+      tasteTidepool: "Learn my taste from Tidepool",
+      tasteTidepoolSub: "Reads Tidepool's Japanese log on this PC. Nothing in it leaves your computer.",
+      picksLearn: "For you learns from the picks you open, add, read and dismiss.",
+      forget: "Forget what it learned",
+      forgetConfirm: "Forget what For you learned, and the manga you dismissed?",
+      forgotten: "Forgotten. For you starts again from your reading.",
     },
     ja: {
       title: "同期・設定",
@@ -278,6 +316,43 @@
       logPagesSub: "本・ページ・本文・時間を、Tidepoolが読めるローカルのデータベースに保存します。読書記録でも使います。",
       logFile: "読書ログのファイル",
       show: "フォルダーで表示",
+      jitenSub: "カタログの各漫画の難しさ・既知語の割合と「おすすめ」に使います。",
+      jitenKey: "APIキー",
+      jitenKeySub: "jiten.moeの設定 → APIで作成できます。jiten.moeにだけ送ります。",
+      noKey: "キー未設定",
+      keyOk: "接続済み",
+      known: (n: string) => `jitenが知っているあなたの単語: ${n}語`,
+      knownSub: (young: string, mature: string, mastered: string, when: string) => `学習中 ${young} · 定着 ${mature} · 習得 ${mastered} · 既知語率の計算: ${when}`,
+      countAgain: "再計算",
+      countQueued: "jitenが既知語率を計算し直しています。数分でカタログに反映されます。",
+      ankiSync: "Ankiの単語を毎週jitenに送る",
+      ankiSyncSub: "復習済みのカードだけ送ります。jitenは最後に学習した側の記録を残すので、何度送っても失われません。",
+      sendNow: "今すぐ送る",
+      step: {
+        anki: (d: string, n: string) => `Ankiからカードを読み込み中 · ${d} / ${n}`,
+        send: (d: string, n: string) => `jitenに送信中 · ${d} / ${n}`,
+        coverage: () => "jitenが既知語率を計算し直しています…",
+      } as Record<string, (d: string, n: string) => string>,
+      lastSent: (when: string, words: string, imported: string, updated: string, skipped: string) =>
+        `${when}に送信 · ${words}語(新規 ${imported}・更新 ${updated}・スキップ ${skipped})`,
+      nothingNew: (when: string) => `${when}に送信 · 前回から復習したカードはありません`,
+      noCards: (when: string) => `${when}に確認 · Ankiの検索で復習済みのカードが見つかりませんでした`,
+      ankiToJiten: "Anki → jiten",
+      picks: "おすすめ",
+      lastFailed: (when: string, e: string) => `${when}の送信に失敗しました: ${e}`,
+      unknown: (n: number) => `jitenにない単語(${n}${n >= 30 ? "+" : ""})`,
+      whichCards: "送るカード",
+      ankiQuery: "Ankiの検索",
+      wordField: "単語のフィールド",
+      readingField: "読みのフィールド",
+      whichCardsSub: "読みのフィールドを空にすると、読みなしで送ります。検索を変えると、見つかったカードをすべて送り直します。",
+      busy: "カタログのデータを取得中です。少し待ってからもう一度お試しください。",
+      tasteTidepool: "Tidepoolの記録から好みを学ぶ",
+      tasteTidepoolSub: "このPCにあるTidepoolの日本語ログを読むだけで、外には送りません。",
+      picksLearn: "「おすすめ」は、開いた・追加した・読んだ・興味なしにした作品から学びます。",
+      forget: "学んだことを消す",
+      forgetConfirm: "「おすすめ」が学んだことと、興味なしにした作品を消しますか?",
+      forgotten: "消しました。「おすすめ」は読書記録から学び直します。",
     },
   });
 
@@ -340,6 +415,86 @@
     if (typeof picked === "string") setSetting(key, picked);
   }
 
+  // ---- jiten.moe -----------------------------------------------------------
+
+  let recs = $state<RecsStatus | null>(null);
+  let account = $state<JitenAccount | null>(null);
+  let accountError = $state("");
+  let jitenNote = $state("");
+  let recsTimer: ReturnType<typeof setTimeout> | undefined;
+  const count = (n: number) => n.toLocaleString(i18n.lang === "ja" ? "ja-JP" : "en-GB");
+  const hasKey = $derived(settings["jiten.key"].trim() !== "");
+  /** Sending to jiten is one step of the catalog's background fetch, which may be busy with others. */
+  const sending = $derived(!!recs?.job.running && ["anki", "send", "coverage"].includes(recs.job.step));
+
+  async function loadJiten() {
+    recs = await api.recsStatus().catch(() => recs);
+    if (!hasKey) {
+      account = null;
+      accountError = "";
+      return;
+    }
+    try {
+      account = await api.jitenAccount();
+      accountError = "";
+    } catch (e) {
+      account = null;
+      accountError = String(e);
+    }
+  }
+
+  /** Follows the background fetch until it ends. */
+  function followRecs() {
+    clearTimeout(recsTimer);
+    recsTimer = setTimeout(async () => {
+      recs = await api.recsStatus().catch(() => recs);
+      if (recs?.job.running) followRecs();
+      else void loadJiten();
+    }, 1_500);
+  }
+
+  async function setJitenKey(key: string) {
+    if (key.trim() === settings["jiten.key"].trim()) return;
+    await setSetting("jiten.key", key.trim());
+    jitenNote = "";
+    await loadJiten();
+    // Your coverage, your jiten list and the picks all come with the key.
+    if (hasKey) await api.recsRefresh(true).then(followRecs).catch(() => {});
+  }
+
+  async function sendToJiten() {
+    jitenNote = "";
+    try {
+      const r = await api.recsRefresh(false, true);
+      if (!r.started) jitenNote = t.s.busy;
+      recs = await api.recsStatus().catch(() => recs);
+      followRecs();
+    } catch (e) {
+      jitenNote = String(e);
+    }
+  }
+
+  async function countAgain() {
+    try {
+      await api.jitenRefreshCoverage();
+      jitenNote = t.s.countQueued;
+    } catch (e) {
+      jitenNote = String(e);
+    }
+  }
+
+  async function forgetPicks() {
+    if (!confirm(t.s.forgetConfirm)) return;
+    await api.recsReset().catch(() => {});
+    jitenNote = t.s.forgotten;
+  }
+
+  /** A change to which cards go: the next send takes all of them. */
+  function setCards(key: "jiten.ankiQuery" | "jiten.wordField" | "jiten.readingField", value: string, fallback: string) {
+    const v = value.trim();
+    void setSetting(key, v || fallback);
+  }
+
   onMount(() => {
     loadVersion();
     setDocumentTitle("");
@@ -351,13 +506,19 @@
     api.claudeStatus().then((c) => (claude = c)).catch(() => {});
     api.ocrStatus().then((o) => (ocr = o)).catch(() => {});
     api.readingLogPath().then((p) => (logPath = p)).catch(() => {});
+    void loadJiten().then(() => {
+      if (recs?.job.running) followRecs();
+    });
     const pollRelay = () => api.relayStatus().then((s) => (relayState = s)).catch(() => {});
     pollRelay();
     const timer = setInterval(() => {
       now = Date.now();
       pollRelay();
     }, 3_000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(recsTimer);
+    };
   });
 </script>
 
@@ -418,6 +579,85 @@
           </label>
         </div>
         <p class="hint">{t.s.pictureFieldSub}</p>
+      </Section>
+
+      <Section id="s-jiten" title="jiten.moe" color="violet" icon="star">
+        {#snippet aside()}
+          <span class="inline"><span class="led" class:stale={!account}></span>{account ? t.s.keyOk : t.s.noKey}</span>
+        {/snippet}
+        <p class="hint">{t.s.jitenSub}</p>
+        <label class="field">
+          {t.s.jitenKey}
+          <input type="password" autocomplete="off" spellcheck="false" value={settings["jiten.key"]} onchange={(e) => setJitenKey(e.currentTarget.value)} />
+        </label>
+        <p class="hint">{t.s.jitenKeySub}</p>
+        {#if accountError}<p class="err" role="alert">{accountError}</p>{/if}
+        {#if account}
+          <div class="banner">
+            <Icon name="check" size={18} stroke="#2a8c10" />
+            <span class="grow">
+              <b>{t.s.known(count(account.young + account.mature + account.mastered))}</b>
+              <small>
+                {t.s.knownSub(
+                  count(account.young),
+                  count(account.mature),
+                  count(account.mastered),
+                  account.coverageRefreshedAt ? ago(Date.parse(account.coverageRefreshedAt), now) : "—",
+                )}
+              </small>
+            </span>
+            <button type="button" class="gel toggle small" onclick={countAgain}>{t.s.countAgain}</button>
+          </div>
+        {/if}
+
+        <fieldset class="divider">
+          <legend class="eyebrow">{t.s.ankiToJiten}</legend>
+          <Switch checked={settings["jiten.ankiSync"]} label={t.s.ankiSync} sub={t.s.ankiSyncSub} onchange={set("jiten.ankiSync")} />
+          {#if sending && recs}
+            <p class="hint" aria-live="polite">{t.s.step[recs.job.step](count(recs.job.done), count(recs.job.total))}</p>
+          {:else if recs?.anki.last}
+            {@const last = recs.anki.last}
+            {#if last.error}
+              <p class="err">{t.s.lastFailed(ago(last.at, now), last.error)}</p>
+            {:else if last.cards === 0}
+              <p class="hint">{last.full ? t.s.noCards(ago(last.at, now)) : t.s.nothingNew(ago(last.at, now))}</p>
+            {:else}
+              <p class="hint">{t.s.lastSent(ago(last.at, now), count(last.words), count(last.imported), count(last.updated), count(last.skipped))}</p>
+              {#if last.unknown.length}
+                <details class="hint">
+                  <summary>{t.s.unknown(last.unknown.length)}</summary>
+                  <span lang="ja">{last.unknown.join("、")}</span>
+                </details>
+              {/if}
+            {/if}
+          {/if}
+          <details class="cards">
+            <summary class="hint">{t.s.whichCards}</summary>
+            <label class="field">
+              {t.s.ankiQuery}
+              <input class="mono" spellcheck="false" value={settings["jiten.ankiQuery"]} onchange={(e) => setCards("jiten.ankiQuery", e.currentTarget.value, "Expression:_* -is:new -is:suspended")} />
+            </label>
+            <div class="row">
+              <label class="field grow">{t.s.wordField}<input value={settings["jiten.wordField"]} onchange={(e) => setCards("jiten.wordField", e.currentTarget.value, "Expression")} /></label>
+              <label class="field grow">{t.s.readingField}<input value={settings["jiten.readingField"]} onchange={(e) => setCards("jiten.readingField", e.currentTarget.value, "")} /></label>
+            </div>
+            <p class="hint">{t.s.whichCardsSub}</p>
+          </details>
+          <div class="row">
+            <span class="grow"></span>
+            <button type="button" class="gel toggle" disabled={!hasKey || sending} onclick={sendToJiten}><Icon name="sync" size={16} />{t.s.sendNow}</button>
+          </div>
+        </fieldset>
+
+        <fieldset class="divider">
+          <legend class="eyebrow">{t.s.picks}</legend>
+          <Switch checked={settings["recs.tidepool"]} label={t.s.tasteTidepool} sub={t.s.tasteTidepoolSub} onchange={set("recs.tidepool")} />
+          <div class="row">
+            <span class="grow hint">{t.s.picksLearn}</span>
+            <button type="button" class="gel toggle small" onclick={forgetPicks}>{t.s.forget}</button>
+          </div>
+        </fieldset>
+        {#if jitenNote}<p class="hint" role="status">{jitenNote}</p>{/if}
       </Section>
 
       <Section id="s-ocr" title={t.s.ocr} color="teal" icon="scan">
@@ -729,6 +969,12 @@
   input[type="range"] {
     width: 100%;
     height: 44px;
+  }
+  details summary {
+    cursor: pointer;
+  }
+  .cards > :not(summary) {
+    margin-top: 8px;
   }
 
   :global(:root[data-theme="teatime"]) {

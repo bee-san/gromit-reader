@@ -39,7 +39,10 @@ Screenshots are of public-domain books from [Aozora Bunko](https://www.aozora.gr
 - **Manga and PDFs.**
   - **Mokuro'd manga:** a CBZ with its `.mokuro` beside it, or mokuro's own output (a `.mokuro` file and its folder of pages).
   - **Two-page spreads**, as a printed volume lies open: right to left, the cover and wide (already two-page) scans on their own, with a button to shift the pairs by a page for volumes whose scans don't line up. One page at a time is a click away, and F11 reads full screen.
-  - **The [mokuro.moe](https://mokuro.moe/catalog/) catalog:** browse over a thousand series by genre, rating or wordiness, and add volumes to the library in one click. The catalog, each series and the covers are kept on disk, so it opens at once and refreshes behind the grid.
+  - **The [mokuro.moe](https://mokuro.moe/catalog/) catalog:** browse over a thousand series by popularity (AniList members), rating, genre or how easy they are for you, and add volumes to the library in one click. The catalog, each series and the covers are kept on disk, so it opens at once and refreshes behind the grid.
+  - **Difficulty and what you know:** each series' [jiten.moe](https://jiten.moe) difficulty and, with your jiten API key, the share of its words you know and about how many new words a page. Editions of one work are grouped.
+  - **For you:** three picks at the top of the catalog, from your taste (Tidepool's log of what you read and watch, your jiten list, what you read in Gromit) and the right difficulty for you, plus one outside your usual stories. They learn from what you open, add, read and dismiss.
+  - **Your Anki words go to jiten** each week (reviewed cards only, as jiten's own Anki import sends them), so what you know stays current. Settings → jiten.moe chooses the cards.
   - **OCR for everything else:** [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga), a 23 MB detector and recognizer fine-tuned on manga. It runs on your PC, about a page every 0.1 s, and is downloaded from Hugging Face the first time a page needs it.
   - Scanned PDFs are read in the background.
   - The text is an invisible layer, so Hachidori works on the page. "Attach page to card" adds the page to your last Anki card.
@@ -97,6 +100,7 @@ To open a book straight away, pass it on the command line: `gromit-reader book.e
 - `ppocr-manga\v0.3\`: the OCR model, downloaded from Hugging Face and checked against pinned SHA-256s.
 - `mokuro.moe\`: volumes added from the catalog, each a `.cbz` with its `.mokuro`.
 - `cache\mokuro.moe\`: the catalog, series and covers as last fetched (safe to delete).
+- `cache\jiten\` and `cache\anilist\`: jiten.moe's manga decks, AniList's members and recommendations, your taste anchors, and when your Anki words last went to jiten (safe to delete).
 
 ### Working on the UI without Windows
 

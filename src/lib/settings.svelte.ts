@@ -50,6 +50,16 @@ const DEFAULTS = {
   "tidepool.windowTitle": true,
   /** Record every page read in reading-log.sqlite. */
   "tidepool.log": true,
+  /** Your jiten.moe API key: your coverage of each manga and your jiten list. Sent only to api.jiten.moe. */
+  "jiten.key": "",
+  /** The catalog's For you picks learn your taste from Tidepool's Japanese log (read-only). */
+  "recs.tidepool": true,
+  /** Send the words you're learning in Anki to jiten each week, so its coverage counts them. */
+  "jiten.ankiSync": true,
+  /** The Anki search for those cards, and the fields holding each word and its reading (empty: no reading). */
+  "jiten.ankiQuery": "Expression:_* -is:new -is:suspended",
+  "jiten.wordField": "Expression",
+  "jiten.readingField": "ExpressionReading",
 };
 
 export type Settings = typeof DEFAULTS;

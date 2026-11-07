@@ -2,13 +2,20 @@
 //! Hachidori. Everything else the UI needs goes through `call`, into
 //! backend.rs, which the dev server shares.
 
+pub mod anilist;
 pub mod anki;
 pub mod backend;
+pub mod catalog;
 pub mod claude;
 pub mod comic;
 pub mod db;
+pub mod enrich;
 pub mod epub;
+pub mod jiten;
+pub mod jiten_anki;
 pub mod moe;
+pub mod recs;
+pub mod tidepool;
 mod hachidori;
 pub mod ppocr;
 pub mod relay;

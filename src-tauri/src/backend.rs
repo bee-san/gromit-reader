@@ -9,7 +9,7 @@
 use crate::comic::{self, TextPage};
 use crate::db::{Book, Db, DevicePosition, NewBook, NewNote, PageRead, Position};
 use crate::tz::Zone;
-use crate::{anki, claude, epub, moe, ppocr, sync};
+use crate::{anki, catalog, claude, enrich, epub, jiten, jiten_anki, moe, ppocr, recs, sync, tidepool};
 use anyhow::{anyhow, Context, Result};
 use base64::Engine;
 use serde::de::DeserializeOwned;
@@ -78,9 +78,13 @@ pub struct Backend {
     moe_series: Mutex<HashMap<String, (i64, Value)>>,
     /// Volumes being added from mokuro.moe, in order; one downloads at a time.
     moe_queue: Arc<Mutex<moe::Queue>>,
+    /// jiten's and AniList's data for the catalog, the taste anchors, and their refresh.
+    enricher: enrich::Enricher,
     /// Books named on the command line ("Open with Gromit Reader"), until the library takes them.
     pub launch_files: Mutex<Vec<String>>,
 }
+
+const DAY_MS: i64 = 86_400_000;
 
 fn args<T: DeserializeOwned>(value: Value) -> Result<T> {
     serde_json::from_value(value).context("the request's arguments don't fit")
@@ -172,6 +176,7 @@ impl Backend {
     pub fn open(data_dir: PathBuf) -> Result<Self> {
         Ok(Self {
             db: Db::open(&data_dir)?,
+            enricher: enrich::Enricher::new(data_dir.join("cache")),
             data_dir,
             archives: Mutex::new(HashMap::new()),
             mokuro: Mutex::new(HashMap::new()),
@@ -234,7 +239,112 @@ impl Backend {
                         (at, series)
                     }
                 };
-                Ok(json!({ "fetchedAt": at, "series": series }))
+                // jiten's and AniList's numbers, editions, difficulty for you and the For you score.
+                let mut series = match series {
+                    Value::Array(list) => list,
+                    _ => Vec::new(),
+                };
+                let mut model = Value::Null;
+                match self.reader_state(&series) {
+                    Ok(reader) => {
+                        if let Some(built) = self.enricher.build(&series, &reader, &self.tidepool_titles(), crate::db::now_ms() / DAY_MS) {
+                            self.enricher.annotate(&mut series, &built, &reader);
+                            let m = &built.model;
+                            model = json!({ "level": m.level, "target": m.target, "stretch": m.stretch, "weights": m.weights });
+                        }
+                    }
+                    Err(e) => eprintln!("reading for the catalog: {e:#}"),
+                }
+                Ok(json!({ "fetchedAt": at, "series": series, "model": model }))
+            }
+            "recs_status" => {
+                let fetched = self.enricher.decks_fetched_at();
+                let now = crate::db::now_ms();
+                Ok(json!({
+                    "hasKey": !self.jiten_key().is_empty(),
+                    "tidepool": tidepool::database().is_some(),
+                    "decksFetchedAt": fetched,
+                    "stale": fetched.is_none_or(|t| now - t > enrich::DECKS_STALE),
+                    "job": self.enricher.job(),
+                    "anki": self.enricher.anki_sync(),
+                }))
+            }
+            // Fetches jiten's and AniList's data (when stale, or now with `force`) behind
+            // the page, after sending Anki's words to jiten when that's due (or now, with `anki`).
+            "recs_refresh" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct A {
+                    force: bool,
+                    anki: bool,
+                }
+                let A { force, anki } = args(a).unwrap_or_default();
+                let series = match self.moe_library_cached()? {
+                    Some((_, Value::Array(list))) => list,
+                    _ => Vec::new(),
+                };
+                // Manga read in Gromit, most hours first: anchors whose similar titles are worth fetching.
+                let reader = self.reader_state(&series)?;
+                let mut read: Vec<(&String, f64)> = reader.reading.iter().map(|(n, (h, _))| (n, *h)).collect();
+                read.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let names: Vec<String> = read.into_iter().map(|(n, _)| n.clone()).collect();
+                let gromit_decks = self.enricher.deck_ids(&series, &names);
+                let anki = (anki || self.setting_bool("jiten.ankiSync", true)).then(|| enrich::AnkiRequest { options: self.anki_to_jiten(), now: anki });
+                let started = self.enricher.start(self.jiten_key(), force, series, self.tidepool_titles(), gromit_decks, anki);
+                Ok(json!({ "started": started, "job": self.enricher.job() }))
+            }
+            "recs_for_you" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct A {
+                    offset: usize,
+                }
+                let A { offset } = args(a).unwrap_or_default();
+                to_value(self.for_you(offset)?)
+            }
+            // Something done with a pick: opened its series page, or Not for me.
+            "recs_event" => {
+                #[derive(Deserialize)]
+                struct A {
+                    series: String,
+                    kind: String,
+                }
+                let A { series, kind } = args(a)?;
+                if !matches!(kind.as_str(), "opened" | "dismissed") {
+                    return Err(anyhow!("unknown event {kind}"));
+                }
+                self.db.add_rec_event(&series, &kind, None)?;
+                Ok(Value::Null)
+            }
+            "recs_reset" => {
+                self.db.clear_rec_events()?;
+                Ok(Value::Null)
+            }
+            "recs_profile" => {
+                let series = match self.moe_library_cached()? {
+                    Some((_, Value::Array(list))) => list,
+                    _ => Vec::new(),
+                };
+                let reader = self.reader_state(&series)?;
+                Ok(match self.enricher.build(&series, &reader, &self.tidepool_titles(), crate::db::now_ms() / DAY_MS) {
+                    Some(built) => self.enricher.profile(&built),
+                    None => Value::Null,
+                })
+            }
+            "jiten_account" => {
+                let key = self.jiten_key();
+                if key.is_empty() {
+                    return Err(anyhow!("Add your jiten API key first."));
+                }
+                to_value(jiten::account(&key)?)
+            }
+            "jiten_refresh_coverage" => {
+                let key = self.jiten_key();
+                if key.is_empty() {
+                    return Err(anyhow!("Add your jiten API key first."));
+                }
+                jiten::refresh_coverage(&key)?;
+                Ok(Value::Null)
             }
             "moe_series" => {
                 #[derive(Deserialize)]
@@ -281,6 +391,10 @@ impl Backend {
                     title: String,
                 }
                 let A { series, volume, title } = args(a)?;
+                // For the suggestions: a volume added is a series taken up.
+                if let Err(e) = self.db.add_rec_event(&series, "added", None) {
+                    eprintln!("noting {series} for the suggestions: {e:#}");
+                }
                 self.queue_moe_download(series, volume, title)?;
                 to_value(self.moe_jobs())
             }
@@ -951,6 +1065,144 @@ impl Backend {
                 }
             }
         }
+    }
+
+    // ---- the catalog's suggestions -------------------------------------------
+
+    /// The reader's jiten API key, if they gave one.
+    fn jiten_key(&self) -> String {
+        self.setting_str("jiten.key").unwrap_or_default().trim().to_string()
+    }
+
+    /// Which of Anki's cards go to jiten, and the fields with their words.
+    fn anki_to_jiten(&self) -> jiten_anki::Options {
+        let or = |key: &str, default: &str| self.setting_str(key).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| default.into());
+        jiten_anki::Options {
+            url: or("anki.url", anki::DEFAULT_URL),
+            query: or("jiten.ankiQuery", "Expression:_* -is:new -is:suspended"),
+            word_field: or("jiten.wordField", "Expression"),
+            // Empty: words go without their readings.
+            reading_field: self.setting_str("jiten.readingField").unwrap_or_else(|| "ExpressionReading".into()),
+        }
+    }
+
+    /// Hours per title from Tidepool's Japanese log, unless Settings says not to.
+    fn tidepool_titles(&self) -> Vec<tidepool::TitleHours> {
+        if !self.setting_bool("recs.tidepool", true) {
+            return Vec::new();
+        }
+        let Some(path) = tidepool::database() else { return Vec::new() };
+        tidepool::titles(&path).unwrap_or_else(|e| {
+            eprintln!("Tidepool's log: {e:#}");
+            Vec::new()
+        })
+    }
+
+    /// What Gromit's own database says about the catalog: the works in the
+    /// library and read here (editions count together), what you dismissed,
+    /// and what each pick shown led to.
+    fn reader_state(&self, series: &[Value]) -> Result<enrich::Reader> {
+        let leads = self.enricher.leads(series);
+        let lead = |name: &str| leads.get(name).cloned().unwrap_or_else(|| name.to_string());
+        let by_folder: HashMap<String, String> = series
+            .iter()
+            .filter_map(|s| s.get("name").and_then(Value::as_str))
+            .map(|n| (moe::safe_name(n), lead(n)))
+            .collect();
+        let moe_dir = self.moe_dir();
+        let books = self.db.books()?;
+        // Book → work, for volumes downloaded from the catalog.
+        let mut work_of: HashMap<String, String> = HashMap::new();
+        for b in &books {
+            let path = Path::new(&b.path);
+            if !path.starts_with(&moe_dir) {
+                continue;
+            }
+            let folder = path.parent().and_then(Path::file_name).map(|f| f.to_string_lossy().into_owned());
+            if let Some(work) = folder.and_then(|f| by_folder.get(&f)) {
+                work_of.insert(b.id.clone(), work.clone());
+            }
+        }
+        let mut reader = enrich::Reader { library: work_of.values().cloned().collect(), ..enrich::Reader::default() };
+        for s in self.db.book_stats()? {
+            let Some(work) = work_of.get(&s.book_id) else { continue };
+            let e = reader.reading.entry(work.clone()).or_insert((0.0, 0));
+            e.0 += s.seconds as f64 / 3600.0;
+            e.1 = e.1.max(s.last_at / DAY_MS);
+        }
+        reader.reading.retain(|_, (hours, _)| *hours > 0.0);
+        let events = self.db.rec_events()?;
+        let events: Vec<(String, &crate::db::RecEvent)> = events.iter().map(|e| (lead(&e.series), e)).collect();
+        reader.dismissed = events.iter().filter(|(_, e)| e.kind == "dismissed").map(|(w, _)| w.clone()).collect();
+        // Each work shown as a pick: what it led to, from when it was first shown.
+        let mut shown: BTreeMap<&str, Vec<&crate::db::RecEvent>> = BTreeMap::new();
+        for (w, e) in &events {
+            if e.kind == "shown" {
+                shown.entry(w.as_str()).or_default().push(e);
+            }
+        }
+        for (work, list) in shown {
+            let first = list[0].at;
+            let data: Value = list.last().and_then(|e| e.data.as_deref()).and_then(|d| serde_json::from_str(d).ok()).unwrap_or(Value::Null);
+            let Ok(parts) = serde_json::from_value::<recs::Parts>(data["parts"].clone()) else { continue };
+            let after = |kind: &str| events.iter().any(|(w, e)| w == work && e.kind == kind && e.at >= first);
+            let book_ids: Vec<String> = work_of.iter().filter(|(_, w)| w.as_str() == work).map(|(id, _)| id.clone()).collect();
+            let outcome = recs::Outcome {
+                dismissed: after("dismissed"),
+                finished: books.iter().any(|b| book_ids.contains(&b.id) && b.finished_at.is_some_and(|f| f > first)),
+                pages: self.db.pages_since(&book_ids, first)?,
+                added: after("added"),
+                opened: after("opened"),
+                days_shown: list.iter().map(|e| e.at / DAY_MS).collect::<HashSet<_>>().len() as i64,
+            };
+            if let Some((label, weight)) = recs::label_of(&outcome) {
+                let harder = matches!((data["difficulty"].as_f64(), data["target"].as_f64()), (Some(d), Some(t)) if d > t);
+                reader.examples.push(recs::Example { parts, label, weight, harder });
+            }
+        }
+        Ok(reader)
+    }
+
+    /// The three picks. What's shown is noted (once a day per title), so what
+    /// comes of it can be learned from.
+    fn for_you(&self, offset: usize) -> Result<Value> {
+        let series = match self.moe_library_cached()? {
+            Some((_, Value::Array(list))) => list,
+            _ => return Ok(json!({ "ready": false, "picks": [] })),
+        };
+        let reader = self.reader_state(&series)?;
+        let now = crate::db::now_ms();
+        let Some(built) = self.enricher.build(&series, &reader, &self.tidepool_titles(), now / DAY_MS) else {
+            return Ok(json!({ "ready": false, "picks": [] }));
+        };
+        // Titles you've read (the anchors) aren't suggested back to you.
+        let read: HashSet<i64> = built.model.anchors.iter().filter(|(_, w, _)| *w > 0.0).map(|(a, _, _)| a.deck.id).collect();
+        let excluded = |e: &catalog::Entry| {
+            reader.library.contains(&e.name)
+                || reader.dismissed.contains(&e.name)
+                || e.deck.is_some_and(|d| read.contains(&built.decks[d].id))
+        };
+        let picks = built.model.picks(&built.catalog, &built.decks, &built.space, &excluded, offset);
+        let today = now - now.rem_euclid(DAY_MS);
+        let events = self.db.rec_events()?;
+        for p in &picks {
+            if events.iter().any(|e| e.kind == "shown" && e.series == p.series && e.at >= today) {
+                continue;
+            }
+            let difficulty = built.catalog.by_name(&p.series).and_then(|i| built.catalog.entries[i].deck).and_then(|d| built.decks[d].difficulty);
+            let data = json!({ "slot": p.slot, "parts": p.parts, "difficulty": difficulty, "target": built.model.target });
+            self.db.add_rec_event(&p.series, "shown", Some(&data.to_string()))?;
+        }
+        let m = &built.model;
+        Ok(json!({
+            "ready": true,
+            "picks": picks,
+            "level": m.level,
+            "target": m.target,
+            "stretch": m.stretch,
+            "weights": m.weights,
+            "anchors": m.anchors.iter().filter(|(_, w, _)| *w > 0.0).count(),
+        }))
     }
 
     /// Downloads the OCR model in the background, unless it's here or on its way.
