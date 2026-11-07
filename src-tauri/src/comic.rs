@@ -219,9 +219,11 @@ pub fn mokuro_page(path: &Path, name: &str) -> Result<Vec<u8>> {
     if !info.pages.iter().any(|p| p == name) {
         return Err(anyhow!("{name} isn't a page of this volume"));
     }
-    let dir = path.parent().unwrap_or(Path::new(".")).canonicalize()?;
+    // Joined before canonicalizing: on Windows a canonical path is a \\?\ path, in which
+    // the "/" of mokuro's img_path isn't a separator.
+    let dir = path.parent().unwrap_or(Path::new("."));
     let file = dir.join(name).canonicalize().with_context(|| format!("finding {name}"))?;
-    if !file.starts_with(&dir) {
+    if !file.starts_with(dir.canonicalize()?) {
         return Err(anyhow!("{name} is outside the volume's folder"));
     }
     Ok(std::fs::read(file)?)

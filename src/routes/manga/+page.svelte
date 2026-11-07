@@ -163,7 +163,7 @@
       // A comic without .mokuro: read the next pages ahead, so they're ready.
       if (!isPdf && ocrAvailable && !opened.hasMokuro) {
         const book = opened.book.id;
-        for (let k = 1; k <= 3 && pageIndex + k < total; k++) api.comicText(book, pageIndex + k).catch(() => {});
+        for (let k = 1; k <= 3 && pageIndex + k < total; k++) api.comicText(book, pageIndex + k, true).catch(() => {});
       }
       savePosition();
       keepThumbInView();

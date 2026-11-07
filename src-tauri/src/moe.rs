@@ -140,6 +140,14 @@ fn fetch(file: &FileRef, target: &Path, progress: &dyn Fn(u64)) -> Result<()> {
     Ok(())
 }
 
+/// The volumes being added, and whether a downloader thread is working
+/// through them (only ever one, which leaves when nothing is queued).
+#[derive(Default)]
+pub struct Queue {
+    pub jobs: Vec<Job>,
+    pub worker: bool,
+}
+
 /// One volume being added from the catalog.
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]

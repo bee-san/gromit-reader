@@ -69,7 +69,7 @@ pub struct Backend {
     /// mokuro.moe's series list, and when it was fetched.
     moe_library: Mutex<Option<(std::time::Instant, Value)>>,
     /// Volumes being added from mokuro.moe, in order; one downloads at a time.
-    moe_jobs: Arc<Mutex<Vec<moe::Job>>>,
+    moe_queue: Arc<Mutex<moe::Queue>>,
     /// Books named on the command line ("Open with Gromit Reader"), until the library takes them.
     pub launch_files: Mutex<Vec<String>>,
 }
@@ -168,7 +168,7 @@ impl Backend {
             ocr: Mutex::new(None),
             ocr_download: Arc::new(Mutex::new(OcrDownload::default())),
             moe_library: Mutex::new(None),
-            moe_jobs: Arc::new(Mutex::new(Vec::new())),
+            moe_queue: Arc::new(Mutex::new(moe::Queue::default())),
             launch_files: Mutex::new(Vec::new()),
         })
     }
@@ -243,17 +243,29 @@ impl Backend {
                 }
                 let A { series, volume, title } = args(a)?;
                 self.queue_moe_download(series, volume, title)?;
-                to_value(self.moe_jobs.lock().map(|j| j.clone()).unwrap_or_default())
+                to_value(self.moe_jobs())
             }
             "moe_jobs" => {
                 self.finish_moe_downloads();
-                to_value(self.moe_jobs.lock().map(|j| j.clone()).unwrap_or_default())
+                to_value(self.moe_jobs())
             }
             "open_book" => to_value(self.open_book(&args::<Id>(a)?.id)?),
             "remove_book" => {
                 let Id { id } = args(a)?;
                 self.archives.lock().map_err(|_| anyhow!("busy"))?.remove(&id);
+                let book = self.db.book(&id)?;
                 self.db.remove_book(&id)?;
+                // A volume from mokuro.moe is Gromit's own download: its files go too.
+                if let Some(book) = book {
+                    let path = PathBuf::from(&book.path);
+                    if path.starts_with(self.moe_dir()) {
+                        let _ = std::fs::remove_file(&path);
+                        let _ = std::fs::remove_file(path.with_extension("mokuro"));
+                        if let Some(series) = path.parent() {
+                            let _ = std::fs::remove_dir(series); // only if now empty
+                        }
+                    }
+                }
                 Ok(Value::Null)
             }
             "set_finished" => {
@@ -404,8 +416,10 @@ impl Backend {
                 to_value(list_folder(Path::new(&path), &kind))
             }
             "comic_text" => {
-                let BookPage { id, page } = args(a)?;
-                to_value(self.comic_text(&id, page)?)
+                let BookPage { id, page } = args(a.clone())?;
+                // Reading ahead: only when the OCR engine is free, so it never delays the page on screen.
+                let ahead = a.get("ahead").and_then(Value::as_bool).unwrap_or(false);
+                to_value(self.comic_text(&id, page, !ahead)?)
             }
             "ocr_image" => {
                 #[derive(Deserialize)]
@@ -416,7 +430,7 @@ impl Backend {
                 }
                 let A { id, page, image } = args(a)?;
                 let bytes = base64::engine::general_purpose::STANDARD.decode(image.as_bytes())?;
-                to_value(self.ocr_bytes(&id, page, &bytes)?)
+                to_value(self.ocr_bytes(&id, page, &bytes, true)?)
             }
             "ocr_status" => to_value(self.ocr_status()),
             "ocr_download" => {
@@ -717,7 +731,7 @@ impl Backend {
     // ---- comics and OCR ------------------------------------------------------
 
     /// The text on a comic page: from its .mokuro file, from earlier OCR, or by OCR now.
-    fn comic_text(&self, id: &str, page: i64) -> Result<Option<TextPage>> {
+    fn comic_text(&self, id: &str, page: i64, wait: bool) -> Result<Option<TextPage>> {
         let book = self.book(id)?;
         if let Some(path) = comic::mokuro_path(Path::new(&book.path)) {
             let mut cache = self.mokuro.lock().map_err(|_| anyhow!("busy"))?;
@@ -732,12 +746,13 @@ impl Backend {
         let pages = comic::page_names(Path::new(&book.path))?;
         let name = pages.get(page as usize).ok_or_else(|| anyhow!("there is no page {}", page + 1))?;
         let bytes = self.archive_bytes(id, name)?;
-        self.ocr_bytes(id, page, &bytes).map(Some)
+        self.ocr_bytes(id, page, &bytes, wait).map(Some)
     }
 
     /// Runs OCR on an image and keeps the result for next time. Without the
     /// model yet, this starts downloading it and says so.
-    fn ocr_bytes(&self, id: &str, page: i64, bytes: &[u8]) -> Result<TextPage> {
+    /// With `wait` false (reading ahead), gives up at once if the engine is busy.
+    fn ocr_bytes(&self, id: &str, page: i64, bytes: &[u8], wait: bool) -> Result<TextPage> {
         if let Some(saved) = self.db.ocr_page(id, page)? {
             return Ok(serde_json::from_str(&saved)?);
         }
@@ -746,7 +761,15 @@ impl Backend {
             self.start_ocr_download();
             return Err(anyhow!("The OCR model is downloading; pages are read once it's here."));
         }
-        let mut engine = self.ocr.lock().map_err(|_| anyhow!("busy"))?;
+        let mut engine = if wait {
+            self.ocr.lock().map_err(|_| anyhow!("busy"))?
+        } else {
+            self.ocr.try_lock().map_err(|_| anyhow!("busy reading another page"))?
+        };
+        // Another call may have read this page while this one waited for the engine.
+        if let Some(saved) = self.db.ocr_page(id, page)? {
+            return Ok(serde_json::from_str(&saved)?);
+        }
         // A failure is kept a minute, so each page turn doesn't retry it, then tried again.
         let stale = matches!(&*engine, Some(Err((_, at))) if at.elapsed() > std::time::Duration::from_secs(60));
         if engine.is_none() || stale {
@@ -768,33 +791,50 @@ impl Backend {
         self.data_dir.join("mokuro.moe")
     }
 
+    /// Whether a finished job's book is still in the library.
+    fn moe_book_kept(&self, job: &moe::Job) -> bool {
+        job.book_id.as_deref().is_some_and(|id| self.db.book(id).ok().flatten().is_some())
+    }
+
+    /// The jobs, less finished ones whose book has since been removed from the library.
+    fn moe_jobs(&self) -> Vec<moe::Job> {
+        let Ok(mut queue) = self.moe_queue.lock() else { return Vec::new() };
+        queue.jobs.retain(|j| j.state != "done" || self.moe_book_kept(j));
+        queue.jobs.clone()
+    }
+
     /// Adds a volume to the download queue and starts the downloader if it's idle.
     fn queue_moe_download(&self, series: String, volume: String, title: String) -> Result<()> {
-        let mut jobs = self.moe_jobs.lock().map_err(|_| anyhow!("busy"))?;
-        let busy = jobs.iter().any(|j| j.state == "queued" || j.state == "downloading");
-        if let Some(job) = jobs.iter_mut().find(|j| j.series == series && j.volume == volume) {
-            if job.state != "failed" {
+        let mut queue = self.moe_queue.lock().map_err(|_| anyhow!("busy"))?;
+        if let Some(job) = queue.jobs.iter_mut().find(|j| j.series == series && j.volume == volume) {
+            // On its way or in the library already; a failed one, or one removed since, goes again.
+            let again = job.state == "failed" || (job.state == "done" && !self.moe_book_kept(job));
+            if !again {
                 return Ok(());
             }
-            (job.state, job.error, job.done) = ("queued".into(), None, 0);
+            (job.state, job.error, job.done, job.book_id, job.title) = ("queued".into(), None, 0, None, title);
         } else {
-            jobs.push(moe::Job { series, volume, title, state: "queued".into(), done: 0, total: 0, error: None, book_id: None });
+            queue.jobs.push(moe::Job { series, volume, title, state: "queued".into(), done: 0, total: 0, error: None, book_id: None });
         }
-        if busy {
+        if queue.worker {
             return Ok(());
         }
-        let (jobs, dir) = (self.moe_jobs.clone(), self.moe_dir());
+        queue.worker = true;
+        let (shared, dir) = (self.moe_queue.clone(), self.moe_dir());
         std::thread::spawn(move || loop {
-            // The next queued volume, marked as downloading.
+            // The next queued volume, marked as downloading; with none, the worker leaves.
             let next = {
-                let Ok(mut list) = jobs.lock() else { return };
-                let Some(job) = list.iter_mut().find(|j| j.state == "queued") else { return };
+                let Ok(mut queue) = shared.lock() else { return };
+                let Some(job) = queue.jobs.iter_mut().find(|j| j.state == "queued") else {
+                    queue.worker = false;
+                    return;
+                };
                 job.state = "downloading".into();
                 (job.series.clone(), job.volume.clone())
             };
             let update = |f: &dyn Fn(&mut moe::Job)| {
-                if let Ok(mut list) = jobs.lock() {
-                    if let Some(job) = list.iter_mut().find(|j| j.series == next.0 && j.volume == next.1) {
+                if let Ok(mut queue) = shared.lock() {
+                    if let Some(job) = queue.jobs.iter_mut().find(|j| j.series == next.0 && j.volume == next.1) {
                         f(job);
                     }
                 }
@@ -811,8 +851,8 @@ impl Backend {
 
     /// Puts downloaded volumes in the library, under their catalog titles.
     fn finish_moe_downloads(&self) {
-        let ready: Vec<moe::Job> = match self.moe_jobs.lock() {
-            Ok(jobs) => jobs.iter().filter(|j| j.state == "downloaded").cloned().collect(),
+        let ready: Vec<moe::Job> = match self.moe_queue.lock() {
+            Ok(queue) => queue.jobs.iter().filter(|j| j.state == "downloaded").cloned().collect(),
             Err(_) => return,
         };
         for job in ready {
@@ -823,8 +863,8 @@ impl Backend {
                 }
                 Ok(book.id)
             });
-            if let Ok(mut jobs) = self.moe_jobs.lock() {
-                if let Some(j) = jobs.iter_mut().find(|j| j.series == job.series && j.volume == job.volume) {
+            if let Ok(mut queue) = self.moe_queue.lock() {
+                if let Some(j) = queue.jobs.iter_mut().find(|j| j.series == job.series && j.volume == job.volume) {
                     match outcome {
                         Ok(id) => (j.state, j.book_id) = ("done".into(), Some(id)),
                         Err(e) => (j.state, j.error) = ("failed".into(), Some(format!("{e:#}"))),
@@ -989,12 +1029,22 @@ impl Backend {
         let mut per_book: HashMap<String, (Vec<(String, i64)>, [i64; 7])> = HashMap::new();
         let mut per_day: BTreeMap<String, i64> = BTreeMap::new();
         let mut dow_all = [0i64; 7];
+        // As Matcha: only days with reading, none after today (a wrong clock would park the
+        // upload marker in the future), none older than the 730 days it keeps.
+        let keep = |day: &str, seconds: i64| seconds > 0 && days_of_date(day).is_some_and(|d| d <= today && d > today - 730);
+        // Every day read up to today, for the history bitmap and the all-time longest streak.
+        let mut read_days: HashSet<String> = HashSet::new();
         for (book_id, day, weekday, seconds) in self.db.book_days(tz)? {
+            if seconds > 0 && days_of_date(&day).is_some_and(|d| d <= today) {
+                read_days.insert(day.clone());
+            }
             let entry = per_book.entry(book_id).or_default();
-            entry.0.push((day.clone(), seconds));
             entry.1[weekday as usize] += seconds;
             dow_all[weekday as usize] += seconds;
-            *per_day.entry(day).or_default() += seconds;
+            if keep(&day, seconds) {
+                entry.0.push((day.clone(), seconds));
+                *per_day.entry(day).or_default() += seconds;
+            }
         }
         let utc_midnight = |ms: i64| tz.day(ms) * 86_400;
         let mut insights = Vec::new();
@@ -1014,7 +1064,6 @@ impl Backend {
                 daily,
             });
         }
-        let read_days: HashSet<String> = per_day.iter().filter(|(_, s)| **s > 0).map(|(d, _)| d.clone()).collect();
         let mut tod = [0i64; 4];
         for bucket in self.db.time_buckets(tz)? {
             tod[bucket.part.clamp(0, 3) as usize] += bucket.seconds;

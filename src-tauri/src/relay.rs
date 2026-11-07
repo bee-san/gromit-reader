@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -23,7 +24,8 @@ use tungstenite::{Message, WebSocket};
 
 pub const PORT: u16 = 8771;
 const PING_EVERY: Duration = Duration::from_secs(20);
-const EXTENSION_ORIGIN: &str = "chrome-extension://";
+/// Hachidori in Chrome and Edge, and in Firefox (as the add-on accepts from relay 0.0.6).
+const EXTENSION_ORIGINS: [&str; 2] = ["chrome-extension://", "moz-extension://"];
 const HOSHIDICTS_ORIGIN: &str = "hoshi://hoshidicts";
 
 enum Out {
@@ -136,7 +138,7 @@ fn refusal(path: &str, origin: &str, has_host: bool) -> Option<u16> {
     if path != "/host" && path != "/link" {
         return Some(404);
     }
-    let extension = origin.starts_with(EXTENSION_ORIGIN);
+    let extension = EXTENSION_ORIGINS.iter().any(|o| origin.starts_with(o));
     if !extension && (path != "/link" || origin != HOSHIDICTS_ORIGIN) {
         return Some(403);
     }
@@ -148,6 +150,8 @@ fn refusal(path: &str, origin: &str, has_host: bool) -> Option<u16> {
 
 fn serve_connection(relay: Arc<Relay>, stream: TcpStream, peer: SocketAddr) {
     let _ = stream.set_nodelay(true);
+    // A peer that connects and never finishes its handshake doesn't keep a thread forever.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let mut path = String::new();
     let mut origin = String::new();
     let has_host = relay.state.lock().map(|s| s.host.is_some()).unwrap_or(false);
@@ -166,31 +170,44 @@ fn serve_connection(relay: Arc<Relay>, stream: TcpStream, peer: SocketAddr) {
     let Ok(mut ws) = handshake else { return };
     let _ = ws.get_ref().set_read_timeout(Some(Duration::from_millis(40)));
     let (tx, rx) = mpsc::channel();
-    // Register as the host or as a linked client.
+    // Register as the host or as a linked client. Refusals are sent after the lock is let go.
+    enum Joined {
+        Host,
+        Client(String),
+        Refused(Option<&'static str>),
+    }
     let connection: u64;
-    let client_id = {
+    let joined = {
         let mut state = relay.state.lock().expect("relay state");
         state.connections += 1;
         connection = state.connections;
         if path == "/host" {
             if state.host.is_some() {
-                let _ = ws.send(Message::text(json!({ "kind": "listen-failed", "error": "Another browser on this computer is already sharing." }).to_string()));
-                let _ = ws.close(None);
-                return;
+                Joined::Refused(Some("Another browser on this computer is already sharing."))
+            } else {
+                state.host = Some(Peer { id: connection, tx: tx.clone() });
+                let _ = tx.send(Out::Text(json!({ "kind": "listening", "port": PORT }).to_string()));
+                Joined::Host
             }
-            state.host = Some(Peer { id: connection, tx: tx.clone() });
-            let _ = tx.send(Out::Text(json!({ "kind": "listening", "port": PORT }).to_string()));
-            None
+        } else if state.host.is_none() {
+            Joined::Refused(None)
         } else {
-            if state.host.is_none() {
-                let _ = ws.close(None);
-                return;
-            }
             state.next += 1;
             let id = format!("client-{}", state.next);
             state.clients.insert(id.clone(), Peer { id: connection, tx: tx.clone() });
             relay.to_host(&state, json!({ "kind": "client-open", "clientId": id, "origin": origin, "address": peer.ip().to_string() }));
-            Some(id)
+            Joined::Client(id)
+        }
+    };
+    let client_id = match joined {
+        Joined::Host => None,
+        Joined::Client(id) => Some(id),
+        Joined::Refused(why) => {
+            if let Some(error) = why {
+                let _ = ws.send(Message::text(json!({ "kind": "listen-failed", "error": error }).to_string()));
+            }
+            let _ = ws.close(None);
+            return;
         }
     };
     pump(&relay, &mut ws, &rx, client_id.as_deref());
@@ -304,6 +321,62 @@ fn anki_running(system: Option<&mut sysinfo::System>) -> bool {
     })
 }
 
+/// Anki's add-on folders: ANKI_BASE's, or the platform's Anki2 folder's.
+fn anki_addon_folders() -> Vec<PathBuf> {
+    let mut bases = Vec::new();
+    if let Some(base) = std::env::var_os("ANKI_BASE") {
+        bases.push(PathBuf::from(base));
+    }
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    if cfg!(windows) {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            bases.push(PathBuf::from(appdata).join("Anki2"));
+        }
+    } else if cfg!(target_os = "macos") {
+        bases.extend(home.map(|h| h.join("Library/Application Support/Anki2")));
+    } else {
+        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| home.map(|h| h.join(".local/share")));
+        bases.extend(data.map(|d| d.join("Anki2")));
+    }
+    bases.into_iter().map(|b| b.join("addons21")).filter(|d| d.is_dir()).collect()
+}
+
+/// Whether Anki has the Hachidori Relay add-on, enabled and on Gromit's port, so it will
+/// relay once Gromit lets go. Without it, Gromit keeps relaying while Anki runs.
+fn anki_relays() -> bool {
+    relay_addon_in(&anki_addon_folders())
+}
+
+fn relay_addon_in(folders: &[PathBuf]) -> bool {
+    let read = |path: PathBuf| std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    for folder in folders {
+        let Ok(entries) = std::fs::read_dir(folder) else { continue };
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            let (manifest, meta) = (read(dir.join("manifest.json")), read(dir.join("meta.json")));
+            let named = |v: &Option<Value>| {
+                v.as_ref().is_some_and(|v| v["name"] == "Hachidori Relay" || v["package"] == "hachidori-relay")
+            };
+            if !(dir.file_name().is_some_and(|n| n == "hachidori-relay") || named(&manifest) || named(&meta)) {
+                continue;
+            }
+            if meta.as_ref().is_some_and(|m| m["disabled"] == true) {
+                continue;
+            }
+            // The user's config (in meta.json) over the add-on's default (config.json).
+            let port = meta
+                .as_ref()
+                .and_then(|m| m["config"]["port"].as_u64())
+                .or_else(|| read(dir.join("config.json")).and_then(|c| c["port"].as_u64()))
+                .unwrap_or(PORT as u64);
+            if port == PORT as u64 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Keeps the relay running while `enabled()` and Anki isn't, checking every second: Anki's add-on
 /// binds the port a few seconds after Anki starts, and warns once if it finds the port taken.
 pub fn supervise(enabled: impl Fn() -> bool + Send + 'static) -> Arc<Mutex<RelayState>> {
@@ -314,7 +387,8 @@ pub fn supervise(enabled: impl Fn() -> bool + Send + 'static) -> Arc<Mutex<Relay
         let mut running: Option<Arc<Relay>> = None;
         loop {
             let want = enabled();
-            let anki = want && anki_running(system.as_mut());
+            // Step aside only for an Anki that will relay: one with the add-on, enabled, on this port.
+            let anki = want && anki_running(system.as_mut()) && anki_relays();
             let next = if !want {
                 RelayState::Off
             } else if anki {
@@ -409,6 +483,31 @@ mod tests {
     }
 
     #[test]
+    fn steps_aside_only_for_an_anki_that_relays() {
+        let root = std::env::temp_dir().join(format!("gromit-addons-{}", std::process::id()));
+        let add = |name: &str, files: &[(&str, &str)]| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            for (file, text) in files {
+                std::fs::write(dir.join(file), text).unwrap();
+            }
+        };
+        let folders = [root.clone()];
+        add("1045800357", &[("meta.json", r#"{"name":"Some Other Add-on"}"#)]);
+        assert!(!relay_addon_in(&folders), "no relay add-on");
+        add("hachidori-relay", &[("manifest.json", r#"{"package":"hachidori-relay","name":"Hachidori Relay"}"#), ("config.json", r#"{"port":8771}"#)]);
+        assert!(relay_addon_in(&folders), "installed from a file");
+        add("hachidori-relay", &[("meta.json", r#"{"disabled":true}"#)]);
+        assert!(!relay_addon_in(&folders), "disabled");
+        add("hachidori-relay", &[("meta.json", r#"{"config":{"port":9000}}"#)]);
+        assert!(!relay_addon_in(&folders), "on another port");
+        std::fs::remove_dir_all(root.join("hachidori-relay")).unwrap();
+        add("2055492159", &[("meta.json", r#"{"name":"Hachidori Relay","disabled":false}"#)]);
+        assert!(relay_addon_in(&folders), "from AnkiWeb");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn recognises_anki() {
         let v = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
         assert!(is_anki("anki.exe", r"C:\Users\me\AppData\Local\Programs\Anki\anki.exe", &[]));
@@ -426,5 +525,6 @@ mod tests {
         assert_eq!(refusal("/host", "hoshi://hoshidicts", true), Some(403));
         assert_eq!(refusal("/link", "chrome-extension://abc", false), Some(503));
         assert_eq!(refusal("/host", "chrome-extension://abc", false), None);
+        assert_eq!(refusal("/host", "moz-extension://4b1c-uuid", false), None);
     }
 }

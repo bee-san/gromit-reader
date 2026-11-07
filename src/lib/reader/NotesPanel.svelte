@@ -28,7 +28,8 @@
   let editing = $state<{ id: number; text: string } | null>(null);
 
   async function saveEdit(note: Note) {
-    if (!editing || saving) return;
+    // A note is its text, so it can't be emptied (delete it instead); a highlight's note can.
+    if (!editing || saving || (note.kind === "note" && !editing.text.trim())) return;
     saving = true;
     if (await onedit(note, editing.text.trim())) editing = null;
     saving = false;

@@ -339,7 +339,8 @@ export const api = {
   /** The book's pictures in reading order, with the spine item that first shows each. */
   bookImages: (id: string) => call<{ path: string; chapter: number }[]>("book_images", { id }),
   listFolder: (path: string, kind: "image" | "audio") => call<string[]>("list_folder", { path, kind }),
-  comicText: (id: string, page: number) => call<TextPage | null>("comic_text", { id, page }),
+  /** `ahead`: reading ahead, which is skipped while OCR is busy with another page. */
+  comicText: (id: string, page: number, ahead = false) => call<TextPage | null>("comic_text", { id, page, ahead }),
   ocrImage: (id: string, page: number, image: string) => call<TextPage>("ocr_image", { id, page, image }),
   ocrStatus: () => call<OcrStatus>("ocr_status"),
   moeLibrary: (refresh = false) => call<MoeSeries[]>("moe_library", { refresh }),

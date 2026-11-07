@@ -947,6 +947,7 @@ mod tests {
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
         assert_eq!(version as usize, LIBRARY_MIGRATIONS.len());
+        drop(db); // Windows won't delete a database that's still open
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -999,6 +1000,7 @@ mod tests {
         // And it opens again as an ordinary migrated database.
         let db = Db::open(&dir).unwrap();
         assert_eq!(db.notes("old").unwrap().len(), 1);
+        drop(db); // Windows won't delete a database that's still open
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1061,6 +1063,7 @@ mod tests {
         let mut parts = buckets.iter().map(|b| (b.part, b.seconds)).collect::<Vec<_>>();
         parts.sort();
         assert_eq!(parts, [(2, 120), (3, 300)]);
+        drop(db); // Windows won't delete a database that's still open
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1158,6 +1161,7 @@ mod tests {
         assert_eq!(db.chars_per_hour(&book.id).unwrap(), Some(30_000.0));
         db.set_setting("reader.fontSize", &serde_json::json!(26)).unwrap();
         assert_eq!(db.settings().unwrap().get("reader.fontSize"), Some(&serde_json::json!(26)));
+        drop(db); // Windows won't delete a database that's still open
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
