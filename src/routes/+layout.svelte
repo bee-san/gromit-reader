@@ -1,6 +1,9 @@
 <script lang="ts">
   import "$lib/aero.css";
   import { onMount } from "svelte";
+  import { goto } from "$app/navigation";
+  import { page } from "$app/state";
+  import { listen } from "@tauri-apps/api/event";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import Sky from "$lib/Sky.svelte";
   import TitleBar from "$lib/TitleBar.svelte";
@@ -59,8 +62,18 @@
         .finally(refreshHachidori);
     }, 800);
     window.addEventListener("hachidori-open-external", onOpenExternal);
+    // A book opened from Explorer while the app runs (the single-instance
+    // plugin passes it on): whatever is showing, the Library opens it.
+    let stopOpen: (() => void) | undefined;
+    listen<string[]>("open-files", (e) => {
+      ui.openFiles = [...ui.openFiles, ...e.payload];
+      if (page.url.pathname !== "/") goto("/");
+    })
+      .then((u) => (stopOpen = u))
+      .catch(() => {});
     return () => {
       clearTimeout(timer);
+      stopOpen?.();
       window.removeEventListener("hachidori-open-external", onOpenExternal);
     };
   });

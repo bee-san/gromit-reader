@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Makes the screenshots and GIFs in docs/media from real books, by driving the
-// frontend in headless Chromium (see reader-harness.mjs). Needs the Vite dev
-// server (npm run dev) and ffmpeg. The first book is the one that gets read;
-// public-domain Aozora Bunko books are a good choice.
+// frontend in headless Chromium against the real backend (reader-harness.mjs).
+// Needs the Vite dev server (npm run dev) and ffmpeg. The first book is the one
+// read; Insights shows a sample reading history this script adds. Public-domain
+// Aozora Bunko books are a good choice.
 //
 //   node scripts/dev/demo-media.mjs --out docs/media neko.epub botchan.epub rashomon.epub
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -24,61 +25,56 @@ if (!(await fetch(APP).then((r) => r.ok, () => false))) {
   console.error(`Nothing is serving ${APP}. Start it with: npm run dev`);
   process.exit(1);
 }
-const root = path.resolve(import.meta.dirname, "..", "..");
 const out = path.resolve(values.out);
 const temp = await fs.mkdtemp(path.join(os.tmpdir(), "gromit-media-"));
 await fs.mkdir(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// What open_book returns for each book, from the real parser.
-const books = [];
-for (const [i, file] of positionals.entries()) {
-  const epub = path.resolve(file);
-  const run = spawnSync("cargo", ["test", "--quiet", "parses_a_real_book", "--", "--ignored", "--nocapture"], {
-    cwd: path.join(root, "src-tauri"),
-    env: { ...process.env, GROMIT_TEST_EPUB: epub },
-    encoding: "utf8",
-  });
-  const line = run.stdout.split("\n").find((l) => l.startsWith("BOOK_JSON "));
-  if (!line) throw new Error(`couldn't parse ${epub}:\n${run.stderr}`);
-  const bookJson = path.join(temp, `book${i}.json`);
-  await fs.writeFile(bookJson, line.slice("BOOK_JSON ".length));
-  books.push({ bookJson, epub });
-}
-
 /** Turns PNG frames into a GIF, each frame shown for `seconds`. */
-function gif(frames, file, seconds = 1.1) {
+async function gif(frames, file, seconds = 1.1) {
   const list = path.join(temp, "frames.txt");
   const lines = frames.flatMap((f) => [`file '${f}'`, `duration ${seconds}`]);
   lines.push(`file '${frames.at(-1)}'`);
-  return fs.writeFile(list, lines.join("\n")).then(() =>
-    execFileSync("ffmpeg", [
-      "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list,
-      "-vf", "fps=10,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=160[p];[b][p]paletteuse=dither=bayer:bayer_scale=4",
-      "-loop", "0", file,
-    ]),
-  );
+  await fs.writeFile(list, lines.join("\n"));
+  execFileSync("ffmpeg", [
+    "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", list,
+    "-vf", "fps=10,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=160[p];[b][p]paletteuse=dither=bayer:bayer_scale=4",
+    "-loop", "0", file,
+  ]);
 }
 
-const progressShown = [0.34, 0.62, 1];
-const page = await launch({
-  books,
-  // A reading history, so the library shows progress and the reader can estimate time left.
-  edit: (json, i) => {
-    json.charsPerHour = 9000;
-    json.book.progress = progressShown[i] ?? 0;
-    json.book.lastOpenedAt = Date.now() - i * 86_400_000;
-  },
-});
+/** A sample reading history: about ten weeks, most days, a current streak. */
+async function seedHistory(p, books) {
+  const now = Date.now();
+  let rand = 7;
+  const rnd = () => (rand = (rand * 16807) % 2147483647) / 2147483647;
+  for (let day = 70; day >= 1; day--) {
+    if (day > 4 && rnd() < 0.25) continue;
+    const book = books[day > 40 && books[1] ? 1 : 0];
+    const minutes = Math.round(10 + rnd() * 70);
+    const start = new Date(now - day * 86_400_000);
+    start.setHours(20, 0, 0, 0);
+    for (let m = 0, t = start.getTime(); m < minutes; m += 2, t += 120_000) {
+      await p.call("log_page", { page: { bookId: book.id, chapter: 1, page: 0, pagesInChapter: 20, chars: 240 + Math.round(rnd() * 60), words: 0, mode: "reader", text: "", startedAt: t, endedAt: t + 120_000 } });
+    }
+  }
+  const progress = [0.34, 0.62, 1];
+  for (const [i, b] of books.entries()) {
+    await p.call("save_position", { id: b.id, position: { chapter: 0, chapterChar: 0, beforeChar: false, chapterProgress: 0, progress: progress[i] ?? 0 } });
+  }
+  if (books[2]) await p.call("set_finished", { id: books[2].id, finished: true });
+}
+
+const p = await launch({ books: positionals });
 const frames = [];
 let frameNo = 0;
 async function frame() {
   const file = path.join(temp, `f${String(frameNo++).padStart(3, "0")}.png`);
-  await page.screenshot(file);
+  await p.screenshot(file);
   frames.push(file);
 }
 async function caption(text) {
-  await page.evaluate(`(() => {
+  await p.evaluate(`(() => {
     let c = document.getElementById("demo-caption");
     if (!c) {
       c = document.createElement("div");
@@ -90,9 +86,9 @@ async function caption(text) {
     c.hidden = ${JSON.stringify(!text)};
   })()`);
 }
-/** Marks the sentence the reader is keeping on screen, with the CSS Highlight API (no DOM changes). */
+/** Marks the sentence the reader keeps on screen, with the CSS Highlight API (no DOM changes). */
 async function markSentence(text) {
-  await page.evaluate(`(() => {
+  await p.evaluate(`(() => {
     if (!document.getElementById("demo-style")) {
       const s = document.createElement("style");
       s.id = "demo-style";
@@ -108,40 +104,31 @@ async function markSentence(text) {
   })()`);
 }
 const settled = `!document.querySelector(".loading") && document.querySelector(".content")?.childNodes.length > 0`;
+const first = p.books.find((b) => b.path === path.resolve(positionals[0])) ?? p.books[0];
+const ordered = [first, ...p.books.filter((b) => b !== first)];
 
 try {
-  // The library, and the Hachidori link.
-  await page.goto(`${APP}/`);
-  await page.waitFor(`document.querySelectorAll(".book img").length === ${books.length} && [...document.querySelectorAll(".book img")].every(i => i.complete)`);
-  await sleep(500);
-  await page.screenshot(path.join(out, "library.png"));
-  await page.click(".hachidori .chip");
-  await sleep(300);
-  await page.screenshot(path.join(out, "hachidori-link.png"));
-  await page.click(".hachidori .scrim");
+  await seedHistory(p, ordered);
 
-  // Reading in vertical text.
-  await page.click(".book");
-  await page.waitFor(`location.pathname === "/read" && ${settled}`);
+  // Reading: vertical text, page turns, keeping your place.
+  await p.goto(`${APP}/read?id=${first.id}`);
+  await p.waitFor(settled);
   await sleep(600);
   for (let i = 0; i < 2; i++) {
-    await page.key("ArrowLeft");
+    await p.key("ArrowLeft");
     await sleep(1600);
   }
-  await page.screenshot(path.join(out, "reader-vertical.png"));
-
-  // GIF: turning pages.
+  await p.screenshot(path.join(out, "reader-vertical.png"));
   await frame();
   for (let i = 0; i < 5; i++) {
-    await page.key("ArrowLeft");
-    await sleep(1600);
+    await p.key("ArrowLeft");
+    await sleep(1400);
     await frame();
   }
   await gif(frames.splice(0), path.join(out, "page-turns.gif"), 1.0);
 
-  // GIF: the same sentence stays on screen through every layout change.
-  const first = await page.evaluate(`(() => { const f = document.querySelector(".flow"), r = f.getBoundingClientRect(); const c = document.caretRangeFromPoint(r.right - 6, r.top + 6); return c.startContainer.data.slice(c.startOffset, c.startOffset + 14); })()`);
-  await markSentence(first);
+  const firstText = await p.evaluate(`(() => { const f = document.querySelector(".flow"), r = f.getBoundingClientRect(); const c = document.caretRangeFromPoint(r.right - 6, r.top + 6); return c.startContainer.data.slice(c.startOffset, c.startOffset + 14); })()`);
+  await markSentence(firstText);
   await caption("Your place");
   await frame();
   for (const [label, action] of [
@@ -152,42 +139,82 @@ try {
     ["縦書き  vertical again", `[...document.querySelectorAll(".seg .gel")].find(b => b.textContent === "縦書き").click()`],
     ["Furigana on, A− A−", `document.querySelector(".furigana").click(); document.querySelector('[aria-label="Smaller text"]').click(); document.querySelector('[aria-label="Smaller text"]').click()`],
   ]) {
-    await page.evaluate(action);
+    await p.evaluate(action);
     await sleep(700);
-    await markSentence(first);
+    await markSentence(firstText);
     await caption(label);
     await frame();
   }
   await gif(frames.splice(0), path.join(out, "keep-your-place.gif"), 1.3);
   await caption("");
-  await page.evaluate(`CSS.highlights.clear()`);
+  await p.evaluate(`CSS.highlights.clear()`);
+
+  // A highlight, made by selecting text, with the selection bar showing.
+  // The first character on the page (top of the rightmost line), then drag down that line.
+  const r = JSON.parse(await p.evaluate(`(() => { const f = document.querySelector(".flow").getBoundingClientRect(); const c = document.caretRangeFromPoint(f.right - 12, f.top + 12); const rg = document.createRange(); rg.setStart(c.startContainer, c.startOffset); rg.setEnd(c.startContainer, Math.min(c.startOffset + 1, c.startContainer.length)); return JSON.stringify(rg.getBoundingClientRect()); })()`));
+  await p.drag({ x: r.x + r.width / 2, y: r.y + r.height / 2 }, { x: r.x + r.width / 2, y: r.y + 260 });
+  await sleep(400);
+  await p.screenshot(path.join(out, "highlighting.png"));
+  await p.click(".swatch-yellow");
+  await sleep(300);
 
   // Horizontal text.
-  await page.evaluate(`[...document.querySelectorAll(".seg .gel")].find(b => b.textContent === "横書き").click()`);
+  await p.evaluate(`[...document.querySelectorAll(".seg .gel")].find(b => b.textContent === "横書き").click()`);
   await sleep(700);
-  await page.screenshot(path.join(out, "reader-horizontal.png"));
-  await page.evaluate(`[...document.querySelectorAll(".seg .gel")].find(b => b.textContent === "縦書き").click()`);
+  await p.screenshot(path.join(out, "reader-horizontal.png"));
+  await p.evaluate(`[...document.querySelectorAll(".seg .gel")].find(b => b.textContent === "縦書き").click()`);
   await sleep(700);
 
-  // Notes and a bookmark.
-  await page.click(".mark");
-  await page.evaluate(`[...document.querySelectorAll(".tools > .gel")].find(b => b.textContent.trim() === "Notes").click()`);
+  // Notes.
+  await p.click(".mark");
+  await p.evaluate(`[...document.querySelectorAll(".tools > .gel")].find(b => b.textContent.trim() === "Notes").click()`);
   await sleep(300);
-  await page.evaluate(`document.querySelector(".notes textarea").focus()`);
-  await page.type("吾輩 — the cat's pompous \"I\". 書生: a student lodger who did chores for his keep.");
-  await page.click(".notes .save .gel");
+  await p.evaluate(`document.querySelector(".notes textarea").focus()`);
+  await p.type("吾輩 — the cat's pompous \"I\". 書生: a student lodger who did chores for his keep.");
+  await p.click(".notes .save .gel");
   await sleep(400);
-  await page.screenshot(path.join(out, "notes.png"));
-  await page.key("Escape");
+  await p.screenshot(path.join(out, "notes.png"));
+  await p.key("Escape");
 
   // Full screen, with the settings & stats drawer.
-  await page.key("F11");
+  await p.key("F11");
   await sleep(500);
-  await page.click('[aria-label="Reader settings and stats"]');
+  await p.click('[aria-label="Reader settings and stats"]');
   await sleep(500);
-  await page.screenshot(path.join(out, "fullscreen-drawer.png"));
+  await p.screenshot(path.join(out, "fullscreen-drawer.png"));
+  await p.key("Escape");
+  await p.key("Escape");
+
+  // VN mode.
+  await p.goto(`${APP}/vn?id=${first.id}`);
+  await p.waitFor(`document.querySelector(".line span")?.textContent.length > 0`, 20000);
+  for (let i = 0; i < 3; i++) {
+    await sleep(900);
+    await p.key(" ");
+  }
+  await p.evaluate(`[...document.querySelectorAll(".tog")].find(b => b.textContent.includes("Backlog")).click()`);
+  await sleep(700);
+  await p.screenshot(path.join(out, "vn-mode.png"));
+
+  // The other screens.
+  for (const [route, file, wait] of [
+    ["/", "library.png", `document.querySelectorAll(".grid .book").length > 0`],
+    ["/highlights", "highlights.png", `document.querySelector(".item")`],
+    ["/insights", "insights.png", `document.querySelector(".tile")`],
+    ["/settings", "settings.png", `document.querySelector("#s-ai")`],
+  ]) {
+    await p.goto(`${APP}${route}`);
+    await p.waitFor(wait);
+    await sleep(1500);
+    await p.screenshot(path.join(out, file));
+  }
+  // The Japanese interface.
+  await p.evaluate(`[...document.querySelectorAll(".lang button")][1].click()`);
+  await p.goto(`${APP}/`);
+  await sleep(1500);
+  await p.screenshot(path.join(out, "library-ja.png"));
   console.log(`Wrote ${(await fs.readdir(out)).join(", ")} to ${out}`);
 } finally {
-  await page.close();
+  await p.close();
   await fs.rm(temp, { recursive: true, force: true });
 }

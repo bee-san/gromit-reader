@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rs } from "$lib/reader/strings";
   import { onMount, tick } from "svelte";
   import { goto } from "$app/navigation";
   import { page as route } from "$app/state";
@@ -79,7 +80,7 @@
   const title = $derived(opened?.book.title ?? "");
   const chapterName = $derived(opened ? chapterTitle(opened.toc, chapter) : null);
   const where = $derived(
-    opened ? (chapterName ?? `Chapter ${chapter + 1} of ${opened.spine.length}`) : "",
+    opened ? (chapterName ?? rs.s.chapterOf(chapter + 1, opened.spine.length)) : "",
   );
   const progress = $derived(
     opened
@@ -107,12 +108,12 @@
     // Characters left, estimated from this chapter's characters per byte.
     if (!speed || chapterChars < 200 || size === 0 || total === 0) return where;
     const remaining = total * (1 - progress) * (chapterChars / size);
-    return `${where} · ${roughly((remaining / speed) * 3_600_000)} left at your pace`;
+    return `${where} · ${rs.s.leftAtPace(roughly((remaining / speed) * 3_600_000))}`;
   });
 
   function placeOf(note: Note): string {
     const name = opened ? chapterTitle(opened.toc, note.chapter) : null;
-    return `${name ?? `Ch. ${note.chapter + 1}`} · ${Math.round(note.progress * 100)}%`;
+    return `${name ?? rs.s.chapterShort(note.chapter + 1)} · ${Math.round(note.progress * 100)}%`;
   }
 
   /** Reads the current page's place and text from the layout. */
@@ -372,6 +373,17 @@
       notes = notes.filter((n) => n.id !== note.id);
     } catch (e) {
       error = String(e);
+    }
+  }
+
+  async function editNote(note: Note, text: string): Promise<boolean> {
+    try {
+      const saved = await api.updateNote(note.id, text);
+      notes = notes.map((n) => (n.id === saved.id ? saved : n));
+      return true;
+    } catch (e) {
+      error = String(e);
+      return false;
     }
   }
 
@@ -710,7 +722,7 @@
 
     (async () => {
       if (!id) {
-        error = "No book was chosen.";
+        error = rs.s.noBook;
         loading = false;
         return;
       }
@@ -812,7 +824,7 @@
   {#if !ui.focus}
     <div class="toolbar">
       <button type="button" class="gel silver" onclick={() => goto("/")}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>Library
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>{rs.s.library}
       </button>
       <div class="where">
         <b {lang}>{title}</b>
@@ -820,9 +832,9 @@
           {where}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
         </button>
         {#if contentsOpen && opened}
-          <button type="button" class="scrim" aria-label="Close contents" onclick={() => (contentsOpen = false)}></button>
+          <button type="button" class="scrim" aria-label={rs.s.closeContents} onclick={() => (contentsOpen = false)}></button>
           <div class="contents glass">
-            <span class="eyebrow">Contents</span>
+            <span class="eyebrow">{rs.s.contents}</span>
             <Contents toc={opened.toc} {chapter} {lang} onpick={pickEntry} />
           </div>
         {/if}
@@ -830,19 +842,19 @@
       <div class="tools">
         {@render displayControls(false)}
         {#if settings["claude.scene"]}
-          <button type="button" class="gel toggle icon-only" aria-pressed={explaining?.kind === "scene"} onclick={explainScene} title="The scene so far (Claude)" aria-label="The scene so far (Claude)">
+          <button type="button" class="gel toggle icon-only" aria-pressed={explaining?.kind === "scene"} onclick={explainScene} title={rs.s.sceneSoFar} aria-label={rs.s.sceneSoFar}>
             <Icon name="sparkles" size={18} />
           </button>
         {/if}
         <button type="button" class="gel toggle" aria-pressed={notesOpen} onclick={toggleNotes}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h10.5a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6zM6 3.5v17M9.5 8h5.5M9.5 11.5h5.5" /></svg>Notes
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h10.5a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6zM6 3.5v17M9.5 8h5.5M9.5 11.5h5.5" /></svg>{rs.s.notes}
         </button>
-        <button type="button" class="gel" onclick={enterFocus} title="Full screen (F11)">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>Full screen
+        <button type="button" class="gel" onclick={enterFocus} title={rs.s.fullScreenKey}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>{rs.s.fullScreen}
         </button>
         {#if opened}
-          <a class="gel green vn-link" href="/vn?id={encodeURIComponent(opened.book.id)}" title="Read one sentence at a time, over pictures and music">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H10l-6 4z" /></svg>VN mode
+          <a class="gel green vn-link" href="/vn?id={encodeURIComponent(opened.book.id)}" title={rs.s.vnModeHelp}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H10l-6 4z" /></svg>{rs.s.vnMode}
           </a>
         {/if}
       </div>
@@ -864,30 +876,30 @@
         >
           <div class="content" bind:this={content}></div>
         </div>
-        <button type="button" class="edge left" aria-label={vertical ? "Next page" : "Previous page"} onclick={() => (vertical ? next() : prev())}></button>
-        <button type="button" class="edge right" aria-label={vertical ? "Previous page" : "Next page"} onclick={() => (vertical ? prev() : next())}></button>
+        <button type="button" class="edge left" aria-label={vertical ? rs.s.nextPage : rs.s.prevPage} onclick={() => (vertical ? next() : prev())}></button>
+        <button type="button" class="edge right" aria-label={vertical ? rs.s.prevPage : rs.s.nextPage} onclick={() => (vertical ? prev() : next())}></button>
         {#if ui.focus}
           <div class="fabs">
-            <button type="button" class="fab gel silver" aria-label="Notes" title="Notes" aria-expanded={notesOpen} onclick={toggleNotes}>
+            <button type="button" class="fab gel silver" aria-label={rs.s.notes} title={rs.s.notes} aria-expanded={notesOpen} onclick={toggleNotes}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h10.5a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6zM6 3.5v17M9.5 8h5.5M9.5 11.5h5.5" /></svg>
             </button>
-            <button type="button" class="fab gel silver" aria-label="Reader settings and stats" title="Reader settings and stats" aria-expanded={drawerOpen} onclick={toggleDrawer}>
+            <button type="button" class="fab gel silver" aria-label={rs.s.settingsAndStats} title={rs.s.settingsAndStats} aria-expanded={drawerOpen} onclick={toggleDrawer}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" /><circle cx="16" cy="7" r="2" /><circle cx="10" cy="17" r="2" /></svg>
             </button>
-            <button type="button" class="fab gel silver" aria-label="Exit full screen" title="Exit full screen (Esc)" onclick={exitFocus}>
+            <button type="button" class="fab gel silver" aria-label={rs.s.exitFullScreen} title={rs.s.exitFullScreenKey} onclick={exitFocus}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></svg>
             </button>
           </div>
           <div class="line" aria-hidden="true"><span style:width="{progress * 100}%"></span></div>
           <span class="pct-corner">{pct}%</span>
         {:else}
-          <span class="folio" title="Page in this chapter">{page + 1} / {pages}</span>
+          <span class="folio" title={rs.s.pageInChapter}>{page + 1} / {pages}</span>
         {/if}
-        {#if loading}<div class="loading">Loading…</div>{/if}
+        {#if loading}<div class="loading">{rs.s.loading}</div>{/if}
         {#if error}
           <div class="error glass" role="alert">
             <p>{error}</p>
-            <button type="button" class="gel silver small" onclick={() => (error = "")}>Dismiss</button>
+            <button type="button" class="gel silver small" onclick={() => (error = "")}>{rs.s.dismiss}</button>
           </div>
         {/if}
       </div>
@@ -900,7 +912,7 @@
             min="0"
             max="1000"
             value={Math.round(progress * 1000)}
-            aria-label="Position in the book"
+            aria-label={rs.s.positionInBook}
             onchange={(e) => seek(Number(e.currentTarget.value) / 1000)}
           />
           <span class="left" {lang}>{left}</span>
@@ -911,7 +923,7 @@
     {#if !ui.focus}
       <aside class="side">
         <section class="card glass" aria-labelledby="session-title">
-          <h2 id="session-title" class="eyebrow">This session</h2>
+          <h2 id="session-title" class="eyebrow">{rs.s.thisSession}</h2>
           <SessionStats {session} popups={hachidori} />
         </section>
       </aside>
@@ -942,9 +954,9 @@
   {#if remote}
     <div class="remote glass" role="status">
       <Icon name="ereader" size={18} />
-      <span><b>{remote.device || "Another device"}</b> · {Math.round(remote.percentage * 100)}% · {ago(remote.timestamp * 1000)}</span>
-      <button type="button" class="gel small" onclick={goToRemote}>Go there</button>
-      <button type="button" class="gel silver small" onclick={() => (remote = null)}>Stay here</button>
+      <span><b>{remote.device || rs.s.anotherDevice}</b> · {Math.round(remote.percentage * 100)}% · {ago(remote.timestamp * 1000)}</span>
+      <button type="button" class="gel small" onclick={goToRemote}>{rs.s.goThere}</button>
+      <button type="button" class="gel silver small" onclick={() => (remote = null)}>{rs.s.stayHere}</button>
     </div>
   {/if}
 
@@ -999,6 +1011,7 @@
       here="{where} · {pct}%"
       {placeOf}
       onsave={saveNote}
+      onedit={editNote}
       onjump={jumpToNote}
       ondelete={deleteNote}
       onclose={() => {

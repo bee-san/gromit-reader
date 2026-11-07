@@ -31,11 +31,15 @@ md-5 = "0.11.0"
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 zip = { version = "9.4.1", default-features = false, features = ["deflate"] }
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
-libloading = "0.8"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 base64 = "0.22"
 tauri-plugin-single-instance = "2"
 tiny_http = { version = "0.12.0", optional = true }
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+sysinfo = { version = "0.40.1", default-features = false, features = ["system"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "copy-dylibs", "api-31", "tls-native"] }
+ndarray = "0.17"
+sha2 = "0.11.1"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

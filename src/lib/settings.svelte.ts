@@ -8,6 +8,8 @@ const DEFAULTS = {
   "reader.furigana": true,
   /** Link Gromit's Hachidori to the one in your browser, through Hachidori Relay. */
   "hachidori.link": true,
+  /** Relay Hachidori's link ourselves while Anki (and its Hachidori Relay add-on) isn't running. */
+  "hachidori.relay": true,
   "anki.url": "http://127.0.0.1:8765",
   /** Where "Attach page to card" puts the picture (Lapis calls it Picture). */
   "anki.pictureField": "Picture",

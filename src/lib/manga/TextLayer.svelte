@@ -93,7 +93,7 @@
     >
       {#each r.lines as l, i (i)}
         {#if l.chars?.length === [...l.text.replace(/\s/g, "")].length}
-          <!-- One span per character, on its own box (OneOCR). -->
+          <!-- One span per character, on its own box (PP-OCR). -->
           {#each [...l.text.replace(/\s/g, "")] as ch, k (k)}
             {@const b = l.chars[k]}
             <span

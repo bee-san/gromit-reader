@@ -8,9 +8,12 @@ pub mod claude;
 pub mod comic;
 pub mod db;
 pub mod epub;
+pub mod moe;
 mod hachidori;
-pub mod ocr;
+pub mod ppocr;
+pub mod relay;
 pub mod sync;
+pub mod tz;
 
 use backend::Backend;
 use hachidori::HostStatus;
@@ -35,12 +38,38 @@ const HOST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Setting: link Gromit's Hachidori to the one in the user's browser.
 const LINK_SETTING: &str = "hachidori.link";
+/// Setting: run the built-in relay (when Anki isn't running).
+const RELAY_SETTING: &str = "hachidori.relay";
+
+struct RelayStatus(Arc<Mutex<relay::RelayState>>);
+
+#[tauri::command]
+fn relay_status(status: State<'_, RelayStatus>) -> relay::RelayState {
+    status.0.lock().map(|s| s.clone()).unwrap_or(relay::RelayState::Off)
+}
 
 const HOST_WINDOW: &str = "hachidori-host";
 const SETTINGS_WINDOW: &str = "hachidori-settings";
 
 /// Answers the UI's data requests (see backend.rs). Runs off the main thread,
 /// since some (OCR, sync, Claude) take a while.
+/// Saves an export (highlights as Markdown) where the user picks in a save
+/// dialog. The page never names a path, so book content can't write files.
+/// False when the dialog was cancelled.
+#[tauri::command]
+async fn export_text(app: AppHandle, file_name: String, filter: String, extension: String, text: String) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = app.dialog().file().set_file_name(&file_name).add_filter(&filter, &[extension.as_str()]).blocking_save_file();
+        let Some(picked) = picked else { return Ok(false) };
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        std::fs::write(&path, text).map_err(|e| format!("writing {}: {e}", path.display()))?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn call(backend: State<'_, Arc<Backend>>, cmd: String, args: Value) -> Result<Value, String> {
     let backend = backend.inner().clone();
@@ -242,7 +271,11 @@ pub fn run() {
             if let Ok(mut files) = backend.launch_files.lock() {
                 *files = launch_files(std::env::args().skip(1));
             }
-            app.manage(Arc::new(backend));
+            let backend = Arc::new(backend);
+            let for_relay = backend.clone();
+            let setting = move |key: &str| for_relay.db.setting(key).ok().flatten().and_then(|v| v.as_bool()).unwrap_or(true);
+            app.manage(RelayStatus(relay::supervise(move || setting(RELAY_SETTING) && setting(LINK_SETTING))));
+            app.manage(backend);
 
             let hachidori = hachidori::locate(app.handle());
             let mut main = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
@@ -273,7 +306,9 @@ pub fn run() {
             call,
             hachidori_info,
             hachidori_start,
-            open_hachidori_settings
+            open_hachidori_settings,
+            relay_status,
+            export_text
         ])
         .run(tauri::generate_context!())
         .expect("error while running Gromit Reader");

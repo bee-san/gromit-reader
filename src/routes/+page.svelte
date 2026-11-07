@@ -2,7 +2,6 @@
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { api, bookUrl, type Book, type BookStat, type DevicePosition, type LibraryNote, type ReadingStats } from "$lib/api";
   import { readHref, primaryLanguage } from "$lib/books";
@@ -13,6 +12,7 @@
   import { secondsByDay, streak, weekSeconds, minutes, dayKey } from "$lib/stats";
   import { ui, setDocumentTitle } from "$lib/ui.svelte";
   import Page from "$lib/Page.svelte";
+  import { queuePdfOcr } from "$lib/manga/ocrQueue";
   import Icon from "$lib/Icon.svelte";
 
   type Shelf = "all" | "reading" | "ja" | "en" | "manga" | "finished";
@@ -134,7 +134,7 @@
 
   /** Adds books to the library; returns the ones added. */
   async function importPaths(paths: string[]): Promise<Book[]> {
-    const accepted = paths.filter((p) => /\.(epub|cbz|zip|pdf)$/i.test(p));
+    const accepted = paths.filter((p) => /\.(epub|cbz|zip|mokuro|pdf)$/i.test(p));
     if (accepted.length === 0) {
       errors = [tr.s.onlyBooks];
       return [];
@@ -143,6 +143,7 @@
     try {
       const outcome = await api.importBooks(accepted);
       errors = outcome.errors;
+      if (settings["ocr.pdfOnImport"]) for (const b of outcome.books) if (b.format === "pdf") queuePdfOcr(b.id);
       await refresh();
       return outcome.books;
     } catch (e) {
@@ -156,7 +157,7 @@
   async function addBooks() {
     const picked = await open({
       multiple: true,
-      filters: [{ name: "Books", extensions: ["epub", "cbz", "zip", "pdf"] }],
+      filters: [{ name: "Books", extensions: ["epub", "cbz", "zip", "mokuro", "pdf"] }],
     });
     if (!picked) return;
     await importPaths(Array.isArray(picked) ? picked : [picked]);
@@ -168,6 +169,14 @@
     const added = await importPaths(files);
     if (added.length > 0 && errors.length === 0) goto(readHref(added[0]));
   }
+
+  // Books opened from Explorer while the app runs, queued by the layout.
+  $effect(() => {
+    if (ui.openFiles.length === 0) return;
+    const files = ui.openFiles;
+    ui.openFiles = [];
+    openFiles(files);
+  });
 
   async function toggleFinished(b: Book) {
     menuFor = null;
@@ -189,7 +198,6 @@
     });
     refresh().then(() => api.takeLaunchFiles().then(openFiles).catch(() => {}));
     let stopDrop: (() => void) | undefined;
-    let stopOpen: (() => void) | undefined;
     getCurrentWebview()
       .onDragDropEvent((event) => {
         const p = event.payload;
@@ -202,13 +210,7 @@
       })
       .then((u) => (stopDrop = u))
       .catch(() => {});
-    listen<string[]>("open-files", (e) => openFiles(e.payload))
-      .then((u) => (stopOpen = u))
-      .catch(() => {});
-    return () => {
-      stopDrop?.();
-      stopOpen?.();
-    };
+    return () => stopDrop?.();
   });
 </script>
 

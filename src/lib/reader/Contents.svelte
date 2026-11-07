@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rs } from "$lib/reader/strings";
   import type { TocEntry } from "$lib/api";
 
   interface Props {
@@ -21,7 +22,7 @@
 </script>
 
 {#if toc.length === 0}
-  <p class="none">This book has no table of contents.</p>
+  <p class="none">{rs.s.noToc}</p>
 {:else}
   <ol class="toc" {lang}>
     {#each toc as entry, i (i)}

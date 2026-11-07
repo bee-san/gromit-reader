@@ -8,7 +8,8 @@
 
 use crate::comic::{self, TextPage};
 use crate::db::{Book, Db, DevicePosition, NewBook, NewNote, PageRead, Position};
-use crate::{anki, claude, epub, ocr, sync};
+use crate::tz::Zone;
+use crate::{anki, claude, epub, moe, ppocr, sync};
 use anyhow::{anyhow, Context, Result};
 use base64::Engine;
 use serde::de::DeserializeOwned;
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Inside a book's URL space, paths under this prefix are Gromit's own: the
 /// whole file (for PDF.js) and a saved cover.
@@ -61,8 +62,14 @@ pub struct Backend {
     archives: Mutex<HashMap<String, epub::Archive>>,
     /// Parsed .mokuro files, keyed by book ID.
     mokuro: Mutex<HashMap<String, Vec<TextPage>>>,
-    /// OneOCR, loaded the first time a page needs it.
-    ocr: Mutex<Option<std::result::Result<ocr::OneOcr, String>>>,
+    /// The manga OCR model once loaded, or why it couldn't be and when that was (it's tried again a minute on).
+    ocr: Mutex<Option<std::result::Result<ppocr::MangaOcr, (String, std::time::Instant)>>>,
+    /// Downloading the OCR model from Hugging Face, the first time a page needs it.
+    ocr_download: Arc<Mutex<OcrDownload>>,
+    /// mokuro.moe's series list, and when it was fetched.
+    moe_library: Mutex<Option<(std::time::Instant, Value)>>,
+    /// Volumes being added from mokuro.moe, in order; one downloads at a time.
+    moe_jobs: Arc<Mutex<Vec<moe::Job>>>,
     /// Books named on the command line ("Open with Gromit Reader"), until the library takes them.
     pub launch_files: Mutex<Vec<String>>,
 }
@@ -116,7 +123,7 @@ pub fn format_of(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
     match ext.as_str() {
         "epub" => Some("epub"),
-        "cbz" | "zip" => Some("comic"),
+        "cbz" | "zip" | "mokuro" => Some("comic"),
         "pdf" => Some("pdf"),
         _ => None,
     }
@@ -159,6 +166,9 @@ impl Backend {
             archives: Mutex::new(HashMap::new()),
             mokuro: Mutex::new(HashMap::new()),
             ocr: Mutex::new(None),
+            ocr_download: Arc::new(Mutex::new(OcrDownload::default())),
+            moe_library: Mutex::new(None),
+            moe_jobs: Arc::new(Mutex::new(Vec::new())),
             launch_files: Mutex::new(Vec::new()),
         })
     }
@@ -186,7 +196,59 @@ impl Backend {
                 let A { paths } = args(a)?;
                 to_value(self.import(&paths))
             }
-            "list_books" => to_value(self.db.books()?),
+            "list_books" => {
+                self.finish_moe_downloads();
+                to_value(self.db.books()?)
+            }
+            "moe_library" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct A {
+                    refresh: bool,
+                }
+                let A { refresh } = args(a).unwrap_or_default();
+                let mut cache = self.moe_library.lock().map_err(|_| anyhow!("busy"))?;
+                let fresh = cache.as_ref().is_some_and(|(at, _)| at.elapsed() < std::time::Duration::from_secs(600));
+                if refresh || !fresh {
+                    *cache = Some((std::time::Instant::now(), moe::library()?));
+                }
+                Ok(cache.as_ref().expect("set above").1.clone())
+            }
+            "moe_series" => {
+                #[derive(Deserialize)]
+                struct A {
+                    name: String,
+                }
+                let A { name } = args(a)?;
+                self.finish_moe_downloads();
+                let mut series = moe::series(&name)?;
+                // Which volumes are already in the library.
+                let books = self.db.books()?;
+                if let Some(volumes) = series.get_mut("volumes").and_then(Value::as_array_mut) {
+                    for v in volumes {
+                        let volume = v.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                        let path = moe::volume_path(&self.moe_dir(), &name, &volume).to_string_lossy().into_owned();
+                        let book = books.iter().find(|b| b.path == path).map(|b| b.id.clone());
+                        v["bookId"] = json!(book);
+                    }
+                }
+                Ok(series)
+            }
+            "moe_download" => {
+                #[derive(Deserialize)]
+                struct A {
+                    series: String,
+                    volume: String,
+                    title: String,
+                }
+                let A { series, volume, title } = args(a)?;
+                self.queue_moe_download(series, volume, title)?;
+                to_value(self.moe_jobs.lock().map(|j| j.clone()).unwrap_or_default())
+            }
+            "moe_jobs" => {
+                self.finish_moe_downloads();
+                to_value(self.moe_jobs.lock().map(|j| j.clone()).unwrap_or_default())
+            }
             "open_book" => to_value(self.open_book(&args::<Id>(a)?.id)?),
             "remove_book" => {
                 let Id { id } = args(a)?;
@@ -297,7 +359,7 @@ impl Backend {
                     value: Value,
                 }
                 let A { key, value } = args(a)?;
-                if key.starts_with("sync.") && matches!(key.as_str(), "sync.key" | "sync.deviceId") {
+                if matches!(key.as_str(), "sync.key" | "sync.deviceId" | INSIGHTS_SENT) {
                     return Err(anyhow!("{key} is managed by Gromit Reader"));
                 }
                 self.db.set_setting(&key, &value)?;
@@ -319,21 +381,10 @@ impl Backend {
                 Ok(Value::Null)
             }
             "reading_log_path" => to_value(self.db.log_path.to_string_lossy()),
-            "write_text_file" => {
-                // For exports, to a path the user picked in a save dialog.
-                #[derive(Deserialize)]
-                struct A {
-                    path: String,
-                    text: String,
-                }
-                let A { path, text } = args(a)?;
-                std::fs::write(&path, text).with_context(|| format!("writing {path}"))?;
-                Ok(Value::Null)
-            }
             "reading_stats" => {
-                let tz = tz_arg(&a);
+                let tz = Zone::from_args(&a);
                 to_value(json!({
-                    "days": self.db.daily_stats(tz)?,
+                    "days": self.db.daily_stats(&tz)?,
                     "books": self.db.book_stats()?,
                 }))
             }
@@ -368,6 +419,10 @@ impl Backend {
                 to_value(self.ocr_bytes(&id, page, &bytes)?)
             }
             "ocr_status" => to_value(self.ocr_status()),
+            "ocr_download" => {
+                self.start_ocr_download();
+                to_value(self.ocr_status())
+            }
             "ocr_progress" => to_value(self.db.ocr_page_count(&args::<Id>(a)?.id)?),
             "save_cover" => {
                 #[derive(Deserialize)]
@@ -376,7 +431,12 @@ impl Backend {
                     image: String,
                 }
                 let A { id, image } = args(a)?;
+                // The id names the file, so it must be a book's (an MD5), never a path.
+                let id = self.book(&id)?.id;
                 let bytes = base64::engine::general_purpose::STANDARD.decode(image.as_bytes())?;
+                if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                    return Err(anyhow!("a cover must be a PNG"));
+                }
                 let dir = self.data_dir.join("covers");
                 std::fs::create_dir_all(&dir)?;
                 std::fs::write(dir.join(format!("{id}.png")), bytes)?;
@@ -435,6 +495,8 @@ impl Backend {
                 self.db.set_setting("sync.server", &json!(account.server))?;
                 self.db.set_setting("sync.user", &json!(account.user))?;
                 self.db.set_setting("sync.key", &json!(account.key))?;
+                // A new account or server has none of the reading time yet.
+                self.db.set_setting(INSIGHTS_SENT, &json!(""))?;
                 Ok(Value::Null)
             }
             "sync_logout" => {
@@ -456,7 +518,7 @@ impl Backend {
                 self.sync_push(&id, &progress, percentage)?;
                 Ok(Value::Null)
             }
-            "sync_now" => to_value(self.sync_now(tz_arg(&a))?),
+            "sync_now" => to_value(self.sync_now(&Zone::from_args(&a))?),
             _ => Err(anyhow!("unknown request {cmd}")),
         }
     }
@@ -480,7 +542,16 @@ impl Backend {
     }
 
     fn import_one(&self, path: &Path) -> Result<Book> {
-        let format = format_of(path).ok_or_else(|| anyhow!("Gromit Reader opens EPUB, CBZ/ZIP and PDF files"))?;
+        // A .mokuro beside its archive: the archive is the book (it finds the .mokuro itself).
+        if comic::is_mokuro(path) {
+            for ext in ["cbz", "zip"] {
+                let archive = path.with_extension(ext);
+                if archive.is_file() {
+                    return self.import_one(&archive);
+                }
+            }
+        }
+        let format = format_of(path).ok_or_else(|| anyhow!("Gromit Reader opens EPUB, CBZ/ZIP, .mokuro and PDF files"))?;
         let id = epub::partial_md5(path)?;
         let file_title = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let new = match format {
@@ -500,7 +571,7 @@ impl Backend {
                 }
             }
             "comic" => {
-                let info = comic::parse(path)?;
+                let info = if comic::is_mokuro(path) { comic::parse_mokuro_volume(path)? } else { comic::parse(path)? };
                 NewBook {
                     id,
                     path: path.to_string_lossy().into_owned(),
@@ -555,7 +626,7 @@ impl Backend {
                 opened.toc = info.toc;
             }
             "comic" => {
-                opened.pages = comic::pages(&comic::open(path)?);
+                opened.pages = comic::page_names(path)?;
                 opened.has_mokuro = comic::mokuro_path(path).is_some();
                 if opened.book.pages != opened.pages.len() as i64 {
                     self.db.set_pages(id, opened.pages.len() as i64)?;
@@ -632,6 +703,11 @@ impl Backend {
         let mut open = self.archives.lock().map_err(|_| anyhow!("book cache unavailable"))?;
         if !open.contains_key(id) {
             let book = self.book(id)?;
+            // Mokuro's own output: the pages are files beside the .mokuro.
+            if comic::is_mokuro(Path::new(&book.path)) {
+                drop(open);
+                return comic::mokuro_page(Path::new(&book.path), inner);
+            }
             open.insert(id.to_string(), epub::open(Path::new(&book.path))?);
         }
         let archive = open.get_mut(id).expect("inserted above");
@@ -653,43 +729,147 @@ impl Backend {
         if let Some(saved) = self.db.ocr_page(id, page)? {
             return Ok(Some(serde_json::from_str(&saved)?));
         }
-        let pages = comic::pages(&comic::open(Path::new(&book.path))?);
+        let pages = comic::page_names(Path::new(&book.path))?;
         let name = pages.get(page as usize).ok_or_else(|| anyhow!("there is no page {}", page + 1))?;
         let bytes = self.archive_bytes(id, name)?;
         self.ocr_bytes(id, page, &bytes).map(Some)
     }
 
-    /// Runs OCR on an image and keeps the result for next time.
+    /// Runs OCR on an image and keeps the result for next time. Without the
+    /// model yet, this starts downloading it and says so.
     fn ocr_bytes(&self, id: &str, page: i64, bytes: &[u8]) -> Result<TextPage> {
         if let Some(saved) = self.db.ocr_page(id, page)? {
             return Ok(serde_json::from_str(&saved)?);
         }
-        let mut engine = self.ocr.lock().map_err(|_| anyhow!("busy"))?;
-        if engine.is_none() {
-            let own = self.data_dir.join("oneocr");
-            *engine = Some(
-                ocr::locate(&own)
-                    .and_then(|dir| ocr::OneOcr::load(&dir))
-                    .map_err(|e| format!("{e:#}")),
-            );
+        let dir = ppocr::model_dir(&self.data_dir);
+        if !ppocr::is_downloaded(&dir) {
+            self.start_ocr_download();
+            return Err(anyhow!("The OCR model is downloading; pages are read once it's here."));
         }
-        let ocr = match engine.as_ref().expect("set above") {
+        let mut engine = self.ocr.lock().map_err(|_| anyhow!("busy"))?;
+        // A failure is kept a minute, so each page turn doesn't retry it, then tried again.
+        let stale = matches!(&*engine, Some(Err((_, at))) if at.elapsed() > std::time::Duration::from_secs(60));
+        if engine.is_none() || stale {
+            *engine = Some(ppocr::MangaOcr::load(&dir).map_err(|e| (format!("{e:#}"), std::time::Instant::now())));
+        }
+        let ocr = match engine.as_mut().expect("set above") {
             Ok(ocr) => ocr,
-            Err(e) => return Err(anyhow!("{e}")),
+            Err((e, _)) => return Err(anyhow!("{e}")),
         };
         let text = ocr.recognize(bytes)?;
-        self.db.save_ocr_page(id, page, "oneocr", &serde_json::to_string(&text)?)?;
+        let engine_name = format!("pp-ocrv6-manga-{}", ppocr::REVISION);
+        self.db.save_ocr_page(id, page, &engine_name, &serde_json::to_string(&text)?)?;
         Ok(text)
     }
 
+    // ---- mokuro.moe ------------------------------------------------------------
+
+    fn moe_dir(&self) -> PathBuf {
+        self.data_dir.join("mokuro.moe")
+    }
+
+    /// Adds a volume to the download queue and starts the downloader if it's idle.
+    fn queue_moe_download(&self, series: String, volume: String, title: String) -> Result<()> {
+        let mut jobs = self.moe_jobs.lock().map_err(|_| anyhow!("busy"))?;
+        let busy = jobs.iter().any(|j| j.state == "queued" || j.state == "downloading");
+        if let Some(job) = jobs.iter_mut().find(|j| j.series == series && j.volume == volume) {
+            if job.state != "failed" {
+                return Ok(());
+            }
+            (job.state, job.error, job.done) = ("queued".into(), None, 0);
+        } else {
+            jobs.push(moe::Job { series, volume, title, state: "queued".into(), done: 0, total: 0, error: None, book_id: None });
+        }
+        if busy {
+            return Ok(());
+        }
+        let (jobs, dir) = (self.moe_jobs.clone(), self.moe_dir());
+        std::thread::spawn(move || loop {
+            // The next queued volume, marked as downloading.
+            let next = {
+                let Ok(mut list) = jobs.lock() else { return };
+                let Some(job) = list.iter_mut().find(|j| j.state == "queued") else { return };
+                job.state = "downloading".into();
+                (job.series.clone(), job.volume.clone())
+            };
+            let update = |f: &dyn Fn(&mut moe::Job)| {
+                if let Ok(mut list) = jobs.lock() {
+                    if let Some(job) = list.iter_mut().find(|j| j.series == next.0 && j.volume == next.1) {
+                        f(job);
+                    }
+                }
+            };
+            let target = moe::volume_path(&dir, &next.0, &next.1);
+            let result = moe::download_volume(&next.0, &next.1, &target, |done, total| update(&|j| (j.done, j.total) = (done, total)));
+            match result {
+                Ok(()) => update(&|j| j.state = "downloaded".into()),
+                Err(e) => update(&|j| (j.state, j.error) = ("failed".into(), Some(format!("{e:#}")))),
+            }
+        });
+        Ok(())
+    }
+
+    /// Puts downloaded volumes in the library, under their catalog titles.
+    fn finish_moe_downloads(&self) {
+        let ready: Vec<moe::Job> = match self.moe_jobs.lock() {
+            Ok(jobs) => jobs.iter().filter(|j| j.state == "downloaded").cloned().collect(),
+            Err(_) => return,
+        };
+        for job in ready {
+            let path = moe::volume_path(&self.moe_dir(), &job.series, &job.volume);
+            let outcome = self.import_one(&path).and_then(|book| {
+                if !job.title.trim().is_empty() {
+                    self.db.set_title(&book.id, job.title.trim())?;
+                }
+                Ok(book.id)
+            });
+            if let Ok(mut jobs) = self.moe_jobs.lock() {
+                if let Some(j) = jobs.iter_mut().find(|j| j.series == job.series && j.volume == job.volume) {
+                    match outcome {
+                        Ok(id) => (j.state, j.book_id) = ("done".into(), Some(id)),
+                        Err(e) => (j.state, j.error) = ("failed".into(), Some(format!("{e:#}"))),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Downloads the OCR model in the background, unless it's here or on its way.
+    fn start_ocr_download(&self) {
+        let dir = ppocr::model_dir(&self.data_dir);
+        {
+            let Ok(mut state) = self.ocr_download.lock() else { return };
+            if state.running || ppocr::is_downloaded(&dir) {
+                return;
+            }
+            *state = OcrDownload { running: true, done: 0, total: ppocr::download_size(), error: None };
+        }
+        let state = self.ocr_download.clone();
+        std::thread::spawn(move || {
+            let progress = |done, total| {
+                if let Ok(mut s) = state.lock() {
+                    (s.done, s.total) = (done, total);
+                }
+            };
+            let result = ppocr::download(&dir, progress);
+            if let Ok(mut s) = state.lock() {
+                s.running = false;
+                s.error = result.err().map(|e| format!("{e:#}"));
+            }
+        });
+    }
+
     fn ocr_status(&self) -> Value {
-        if !cfg!(windows) {
-            return json!({ "available": false, "engine": "", "detail": "OCR uses OneOCR, which only runs on Windows. Manga with a .mokuro file still works." });
-        }
-        match ocr::locate(&self.data_dir.join("oneocr")) {
-            Ok(dir) => json!({ "available": true, "engine": "OneOCR", "detail": dir.display().to_string() }),
-            Err(e) => json!({ "available": false, "engine": "OneOCR", "detail": format!("{e:#}") }),
-        }
+        let dir = ppocr::model_dir(&self.data_dir);
+        let downloaded = ppocr::is_downloaded(&dir);
+        let download = self.ocr_download.lock().map(|d| d.clone()).unwrap_or_default();
+        json!({
+            "available": downloaded,
+            "engine": format!("PP-OCRv6 manga {}", ppocr::REVISION),
+            "detail": if downloaded { dir.display().to_string() } else { String::new() },
+            "size": ppocr::download_size(),
+            "download": download,
+        })
     }
 
     // ---- Matcha sync ---------------------------------------------------------
@@ -764,7 +944,7 @@ impl Backend {
     }
 
     /// Fetches other devices' places in recent books and sends this PC's reading time.
-    fn sync_now(&self, tz: i64) -> Result<Value> {
+    fn sync_now(&self, tz: &Zone) -> Result<Value> {
         let account = self.account()?;
         let now = crate::db::now_ms();
         let mut positions = 0;
@@ -798,9 +978,12 @@ impl Backend {
         Ok(json!({ "positions": positions, "error": errors.first(), "at": now }))
     }
 
-    fn push_insights(&self, account: &sync::Account, tz: i64) -> Result<()> {
+    /// Sends reading time to CrossPoint as Matcha does: everything the first
+    /// time, then the days from the last one sent (again, as its minutes may
+    /// have grown) on.
+    fn push_insights(&self, account: &sync::Account, tz: &Zone) -> Result<()> {
         let now = crate::db::now_ms();
-        let today = (now / 1000 + tz * 60).div_euclid(86_400);
+        let today = tz.day(now);
         let books: HashMap<String, Book> = self.db.books()?.into_iter().map(|b| (b.id.clone(), b)).collect();
         let stats = self.db.book_stats()?;
         let mut per_book: HashMap<String, (Vec<(String, i64)>, [i64; 7])> = HashMap::new();
@@ -813,7 +996,7 @@ impl Backend {
             dow_all[weekday as usize] += seconds;
             *per_day.entry(day).or_default() += seconds;
         }
-        let utc_midnight = |ms: i64| (ms / 1000 + tz * 60).div_euclid(86_400) * 86_400;
+        let utc_midnight = |ms: i64| tz.day(ms) * 86_400;
         let mut insights = Vec::new();
         for s in stats.iter().filter(|s| s.seconds > 0) {
             let Some(book) = books.get(&s.book_id) else { continue };
@@ -838,18 +1021,60 @@ impl Backend {
         }
         let global = sync::GlobalInsight {
             seconds: stats.iter().map(|s| s.seconds).sum(),
-            sessions: stats.iter().map(|s| s.sessions).sum(),
             completed: books.values().filter(|b| b.finished_at.is_some()).count() as i64,
             // Days from 2000-01-01 (day 10957 since 1970) to today.
             anchor_day: today - 10_957,
             history: (0..730).map(|i| read_days.contains(&date_of_days(today - i))).collect(),
-            streak: streak(&read_days, today),
+            longest_streak: longest_streak(&read_days),
             dow: dow_all,
             tod,
             daily: per_day.into_iter().collect(),
         };
-        sync::put_insights(account, &insights, &global)
+        let sent: String = self.db.setting(INSIGHTS_SENT)?.and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        if let Some(last) = sync::put_insights(account, &insights, &global, &sent)? {
+            self.db.set_setting(INSIGHTS_SENT, &json!(last))?;
+        }
+        Ok(())
     }
+}
+
+/// Setting: the last day (YYYY-MM-DD) whose reading time went to CrossPoint; empty for none yet.
+const INSIGHTS_SENT: &str = "sync.insightsSent";
+
+/// The most days in a row with reading, ever (what CrossPoint's `streak` holds).
+pub fn longest_streak(read_days: &HashSet<String>) -> i64 {
+    let mut days: Vec<i64> = read_days.iter().filter_map(|d| days_of_date(d)).collect();
+    days.sort_unstable();
+    let (mut best, mut run) = (0, 0);
+    for (i, day) in days.iter().enumerate() {
+        run = if i > 0 && days[i - 1] + 1 == *day { run + 1 } else { 1 };
+        best = best.max(run);
+    }
+    best
+}
+
+/// Days since 1970-01-01 of a YYYY-MM-DD date (the inverse of date_of_days).
+pub fn days_of_date(date: &str) -> Option<i64> {
+    let mut parts = date.splitn(3, '-').map(|p| p.parse::<i64>().ok());
+    let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
+    // Howard Hinnant's algorithm.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+/// Downloading the OCR model: how far it has got, or why it stopped.
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct OcrDownload {
+    running: bool,
+    done: u64,
+    total: u64,
+    error: Option<String>,
 }
 
 /// A response to a book request: the bytes, their type and, for a range, (first, last, total).
@@ -868,13 +1093,20 @@ fn parse_range(header: &str) -> Option<(u64, Option<u64>)> {
     Some((start, end))
 }
 
-fn tz_arg(a: &Value) -> i64 {
-    a.get("tzOffsetMin").and_then(Value::as_i64).unwrap_or(0)
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn longest_streaks() {
+        for n in [0, 10_957, 20_399, 20_454, -1] {
+            assert_eq!(days_of_date(&date_of_days(n)), Some(n));
+        }
+        let days: HashSet<String> = [100, 101, 102, 103, 200, 201, 300].iter().map(|d| date_of_days(*d)).collect();
+        assert_eq!(longest_streak(&days), 4);
+        assert_eq!(longest_streak(&HashSet::new()), 0);
+    }
 
     #[test]
     fn civil_dates_and_streaks() {

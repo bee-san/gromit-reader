@@ -2,7 +2,8 @@
   import { onMount, tick } from "svelte";
   import { goto } from "$app/navigation";
   import { page as route } from "$app/state";
-  import { api, bookUrl, type OpenedBook, type TextPage } from "$lib/api";
+  import { api, bookUrl, type OcrStatus, type OpenedBook, type TextPage } from "$lib/api";
+  import { ensureOcrModel, downloadPercent } from "$lib/manga/ocrModel";
   import { strings } from "$lib/i18n.svelte";
   import { loadSettings } from "$lib/settings.svelte";
   import { countChars, countWords } from "$lib/text";
@@ -21,7 +22,9 @@
       reading: (n: number, of: number) => `Making the scan searchable · ${n} of ${of} pages`,
       pdfText: "Text from the PDF",
       noEngine: "No text on this page",
-      noEngineHelp: "OCR uses OneOCR from Windows' Snipping Tool. Comics with a .mokuro file work anywhere.",
+      noEngineHelp: "Text is found by PP-OCRv6 manga, which is downloaded (23 MB) the first time a page needs it. A .mokuro file next to a comic is used instead.",
+      downloading: (pct: number) => `Getting the OCR model · ${pct}%`,
+      downloadFailed: "Couldn't get the OCR model",
       pageOf: (n: number, of: number) => `Page ${n} of ${of}`,
       next: "Next page",
       prev: "Previous page",
@@ -43,7 +46,9 @@
       reading: (n: number, of: number) => `スキャンを検索可能にしています · ${of}ページ中${n}ページ`,
       pdfText: "PDFの文字を使用",
       noEngine: "このページの文字はありません",
-      noEngineHelp: "OCRはWindowsのSnipping ToolのOneOCRを使います。.mokuroファイルのある漫画はどこでも使えます。",
+      noEngineHelp: "文字はPP-OCRv6 mangaで読み取ります。初めて必要になったときにダウンロードします（23 MB）。漫画の隣に.mokuroファイルがあればそちらを使います。",
+      downloading: (pct: number) => `OCRモデルを取得中 · ${pct}%`,
+      downloadFailed: "OCRモデルを取得できませんでした",
       pageOf: (n: number, of: number) => `${of}ページ中 ${n}ページ`,
       next: "次のページ",
       prev: "前のページ",
@@ -70,6 +75,8 @@
   let size = $state({ w: 1, h: 1 });
   let scale = $state(1);
   let ocrAvailable = $state(false);
+  /** The OCR model's download, while it's on its way (or why it failed). */
+  let ocrModel = $state<OcrStatus | null>(null);
   let ocrDone = $state(0);
   let pdfHasText = $state(false);
   let toast = $state("");
@@ -96,6 +103,8 @@
   const chip = $derived.by((): { tone: "good" | "wait"; text: string; title?: string } => {
     if (isPdf && pdfHasText) return { tone: "good", text: t.s.pdfText };
     if (opened?.hasMokuro) return { tone: "good", text: t.s.ready };
+    if (!ocrAvailable && ocrModel?.download.running) return { tone: "wait", text: t.s.downloading(downloadPercent(ocrModel)), title: t.s.noEngineHelp };
+    if (!ocrAvailable && ocrModel?.download.error) return { tone: "wait", text: t.s.downloadFailed, title: ocrModel.download.error };
     if (!ocrAvailable) return { tone: "wait", text: text?.lines.length ? t.s.ready : t.s.noEngine, title: t.s.noEngineHelp };
     if (isPdf && ocrDone < total) return { tone: "good", text: t.s.reading(ocrDone, total) };
     return { tone: "good", text: t.s.ready };
@@ -129,8 +138,12 @@
         if (seq !== loadSeq) return;
         size = { w: canvas.width, h: canvas.height };
         const own = await pageText(page, viewport);
+        if (seq !== loadSeq) return;
         pdfHasText = !!own;
-        text = own ?? (ocrAvailable ? await api.ocrImage(opened.book.id, pageIndex, canvasBase64(canvas)).catch(() => null) : null);
+        // Results are checked against loadSeq before use: a slow OCR of an earlier page mustn't land on this one.
+        const found = own ?? (ocrAvailable ? await api.ocrImage(opened.book.id, pageIndex, canvasBase64(canvas)).catch(() => null) : null);
+        if (seq !== loadSeq) return;
+        text = found;
         if (!own && ocrAvailable) refreshOcrProgress();
       } else {
         const url = bookUrl(opened.book.id, opened.pages[pageIndex]);
@@ -139,14 +152,19 @@
         await img.decode();
         if (seq !== loadSeq) return;
         size = { w: img.naturalWidth, h: img.naturalHeight };
-        text = await textFor(pageIndex);
+        const found = await textFor(pageIndex);
         if (seq !== loadSeq) return;
         // .mokuro sizes the text for its own image; scale it to this one if they differ.
-        if (text && (text.width !== size.w || text.height !== size.h)) text = rescale(text, size.w / text.width, size.h / text.height);
+        text = found && (found.width !== size.w || found.height !== size.h) ? rescale(found, size.w / found.width, size.h / found.height) : found;
       }
       if (seq !== loadSeq) return;
       fitStage();
       shownAt = Date.now();
+      // A comic without .mokuro: read the next pages ahead, so they're ready.
+      if (!isPdf && ocrAvailable && !opened.hasMokuro) {
+        const book = opened.book.id;
+        for (let k = 1; k <= 3 && pageIndex + k < total; k++) api.comicText(book, pageIndex + k).catch(() => {});
+      }
       savePosition();
       keepThumbInView();
     } catch (e) {
@@ -300,14 +318,22 @@
         setDocumentTitle(opened.book.title);
         ocrAvailable = (await api.ocrStatus().catch(() => ({ available: false }))).available;
         if (opened.book.format === "pdf") {
-          pdfTask = await openPdf(bookUrl(opened.book.id, "_gromit/file"));
-          pdf = await pdfTask.promise;
+          const task = await openPdf(bookUrl(opened.book.id, "_gromit/file"));
+          // Left while it was starting: cleanup has run, so let it go here.
+          if (disposed) {
+            task.destroy();
+            return;
+          }
+          pdfTask = task;
+          pdf = await task.promise;
+          if (disposed) return;
           total = pdf.numPages;
           if (opened.book.pages !== total) api.setPages(opened.book.id, total).catch(() => {});
           // A cover for the library, from the first page.
           if (!opened.book.cover) {
             const c = document.createElement("canvas");
             await renderPage(pdf, 0, 360, c);
+            if (disposed) return;
             api.saveCover(opened.book.id, canvasBase64(c)).catch(() => {});
           }
           refreshOcrProgress();
@@ -315,8 +341,14 @@
           total = opened.pages.length;
         }
         await show(Math.min(Math.max(0, opened.book.chapter), total - 1));
-        if (isPdf && !pdfHasText) ocrInBackground();
+        // Pages that need OCR, and no model yet: fetch it, then read this page again.
+        if (!ocrAvailable && !disposed && (isPdf ? !pdfHasText : !opened.hasMokuro)) {
+          ocrAvailable = await ensureOcrModel((s) => (ocrModel = s), () => disposed).catch(() => false);
+          if (ocrAvailable && !disposed) await show(pageIndex);
+        }
+        if (isPdf && !pdfHasText && !disposed) ocrInBackground();
       } catch (e) {
+        if (disposed) return;
         error = String(e);
         loading = false;
       }

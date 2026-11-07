@@ -60,19 +60,26 @@ fn find() -> Option<PathBuf> {
     dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
 }
 
+/// The command for `exe`. An npm install's claude.cmd needs no `cmd /C`:
+/// Rust (1.77.2 on) runs .cmd and .bat files through cmd.exe itself, quoting
+/// the arguments safely, spaces in the profile path included. A hand-built
+/// `cmd /C "C:\Users\Jo Smith\…\claude.cmd" … "…"` loses its outer quotes.
+/// Arguments with a line break can't be passed to a .cmd, so SYSTEM is one line.
 fn command(exe: &PathBuf) -> Command {
-    let is_script = exe
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
-    let mut cmd = if is_script {
-        let mut c = Command::new("cmd");
-        c.arg("/C").arg(exe);
-        c
-    } else {
-        Command::new(exe)
-    };
-    crate::ocr::hide_console(&mut cmd);
+    let mut cmd = Command::new(exe);
+    hide_console(&mut cmd);
     cmd
+}
+
+/// Keeps a console window from flashing up when a Windows GUI app runs a command.
+pub fn hide_console(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = command;
 }
 
 /// Runs a command, feeding it `input`, and gives up after `timeout`.
@@ -106,7 +113,7 @@ fn kill(pid: u32) {
         c.arg(pid.to_string());
         c
     };
-    crate::ocr::hide_console(&mut cmd);
+    hide_console(&mut cmd);
     let _ = cmd.output();
 }
 
@@ -198,7 +205,8 @@ pub fn explain(req: &ExplainRequest, model: Option<&str>) -> Result<String> {
     let exe = find().ok_or_else(|| anyhow!("Claude Code isn't installed on this PC (no claude command was found)."))?;
     let mut cmd = command(&exe);
     cmd.args(["-p", "--output-format", "json", "--tools", "", "--no-session-persistence", "--system-prompt", SYSTEM]);
-    if let Some(model) = model.filter(|m| !m.is_empty()) {
+    // A model name is one word; anything else (a stray line break) can't go to a .cmd.
+    if let Some(model) = model.map(str::trim).filter(|m| !m.is_empty() && !m.contains(char::is_whitespace)) {
         cmd.args(["--model", model]);
     }
     let out = run(cmd, &prompt(req), TIMEOUT)?;

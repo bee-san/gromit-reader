@@ -249,6 +249,28 @@
     }
   }
 
+  /**
+   * Opens the nearest chapter with text, from `from` stepping by `step`
+   * (picture-only spine items, such as the cover, have none). When there's
+   * none, the chapter that was showing comes back, at the same sentence.
+   */
+  async function openNearest(from: number, step: 1 | -1, at: "start" | "end"): Promise<boolean> {
+    if (!opened) return false;
+    const back = { chapter, char: current?.start ?? 0 };
+    for (let n = from; n >= 0 && n < opened.spine.length; n += step) {
+      if (await openChapter(n, at)) return true;
+      if (disposed) return false;
+    }
+    await openChapter(back.chapter, back.char);
+    return false;
+  }
+
+  function markFinished() {
+    if (!opened || opened.book.finishedAt) return;
+    opened.book.finishedAt = Date.now();
+    api.setFinished(opened.book.id, true).catch(() => {});
+  }
+
   /** Shows the current sentence and records the move. */
   async function render() {
     await tick();
@@ -261,10 +283,7 @@
     savePosition();
     scheduleAuto();
     if (explainOpen) explainCurrent();
-    if (opened && !opened.book.finishedAt && chapter === opened.spine.length - 1 && idx === sentences.length - 1) {
-      opened.book.finishedAt = Date.now();
-      api.setFinished(opened.book.id, true).catch(() => {});
-    }
+    if (opened && chapter === opened.spine.length - 1 && idx === sentences.length - 1) markFinished();
   }
 
   function savePosition() {
@@ -327,11 +346,11 @@
       idx += 1;
     } else {
       flushLog();
-      let n = chapter + 1;
-      while (n < opened.spine.length && !(await openChapter(n, "start"))) n++;
-      if (n >= opened.spine.length) {
+      if (!(await openNearest(chapter + 1, 1, "start"))) {
+        // The end of the book (perhaps after a last page with only a picture).
         ended = true;
         auto = false;
+        markFinished();
         return;
       }
     }
@@ -340,16 +359,17 @@
 
   async function prev() {
     if (!opened || loading) return;
-    ended = false;
+    if (ended) {
+      // Back from "The end" shows the last sentence again (its line was replaced).
+      ended = false;
+      render();
+      return;
+    }
     if (idx > 0) idx -= 1;
     else {
       flushLog();
-      let n = chapter - 1;
-      while (n >= 0 && !(await openChapter(n, "end"))) n--;
-      if (n < 0) {
-        await openChapter(0, "start");
-        idx = 0;
-      }
+      // At the book's first sentence this stays put.
+      await openNearest(chapter - 1, -1, "end");
     }
     render();
   }

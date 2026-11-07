@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
-  import { api } from "$lib/api";
+  import { api, type OcrStatus } from "$lib/api";
+  import { ensureOcrModel, downloadPercent } from "$lib/manga/ocrModel";
   import { strings, i18n, ago } from "$lib/i18n.svelte";
   import { settings, setSetting, reloadSettings, type Settings } from "$lib/settings.svelte";
   import { status, refreshAnki, refreshHachidori, refreshDevices, syncNow, syncConfigured, deviceSummaries, hachidoriTone } from "$lib/status.svelte";
@@ -31,10 +32,17 @@
       } as Record<string, string>,
       connection: "Connection",
       link: "Link to Hachidori in my browser",
-      linkSub: "Use its dictionaries and settings through Hachidori Relay in Anki",
+      linkSub: "Use the dictionaries and settings you already have there",
       own: "Gromit's own Hachidori",
       ownSub: "Import dictionaries into Gromit Reader separately",
-      relayNote: "Linking needs Anki open with the Hachidori Relay add-on (Hachidori's Settings → Sharing offers it). Gromit keeps trying, so opening Anki later is enough.",
+      relayNote: "Your browser's Hachidori shares itself through a relay on this PC: Gromit's own, or the Hachidori Relay add-on while Anki is open.",
+      relay: "Run the built-in relay",
+      relayState: {
+        Running: "No Anki add-on needed · WebSocket on 127.0.0.1:8771",
+        Anki: "Anki is open, so its Hachidori Relay add-on relays instead",
+        PortBusy: "Port 8771 is in use by another program",
+        Off: "Off: linking needs Anki open with the Hachidori Relay add-on",
+      } as Record<string, string>,
       hachidoriSettings: "Hachidori settings",
       hachidoriSettingsSub: "Lookup blur, your custom dictionary, Anki templates, themes and keys all live in Hachidori's own settings.",
       restart: "Restart Hachidori",
@@ -51,7 +59,12 @@
       ocr: "OCR",
       ocrBanner: "Text in manga and scanned PDFs is found automatically",
       ocrBannerSub: (engine: string) => `Uses ${engine} · a .mokuro file next to a comic is used first`,
-      ocrMissing: "No OCR engine on this PC",
+      ocrMissing: "The OCR model downloads the first time a page needs it",
+      ocrMissingSub: (mb: number) => `PP-OCRv6 manga from Hugging Face · ${mb} MB · runs on this PC`,
+      ocrDownloading: (pct: number) => `Downloading the OCR model · ${pct}%`,
+      ocrFailed: "Couldn't download the OCR model",
+      ocrGet: "Download now",
+      ocrRetry: "Try again",
       pdfOnImport: "Read PDFs with no text layer when they're added",
       pdfOnImportSub: "Works through the pages in the background, so lookups are ready when you get there",
       // AI
@@ -135,10 +148,17 @@
       } as Record<string, string>,
       connection: "接続",
       link: "ブラウザのHachidoriと連携",
-      linkSub: "Anki内のHachidori Relay経由で、その辞書と設定を使います",
+      linkSub: "ブラウザにある辞書と設定をそのまま使います",
       own: "Gromit専用のHachidori",
       ownSub: "Gromit Readerに別途辞書をインポートします",
-      relayNote: "連携にはHachidori Relayアドオン入りのAnkiが必要です（HachidoriのSettings → Sharingから入手できます）。Gromitは接続を試し続けるので、後からAnkiを開くだけで大丈夫です。",
+      relayNote: "ブラウザのHachidoriはこのPCのリレーを通じて共有します。Gromit内蔵のリレーか、Anki起動中はHachidori Relayアドオンです。",
+      relay: "内蔵リレーを使う",
+      relayState: {
+        Running: "Ankiアドオン不要 · 127.0.0.1:8771のWebSocket",
+        Anki: "Anki起動中のため、Hachidori Relayアドオンが中継します",
+        PortBusy: "ポート8771は別のプログラムが使用中です",
+        Off: "オフ: 連携にはHachidori Relayアドオン入りのAnkiが必要です",
+      } as Record<string, string>,
       hachidoriSettings: "Hachidoriの設定",
       hachidoriSettingsSub: "ルックアップぼかし・カスタム辞書・Ankiテンプレート・テーマ・キーはHachidoriの設定にあります。",
       restart: "Hachidoriを再起動",
@@ -153,7 +173,12 @@
       ocr: "OCR",
       ocrBanner: "漫画とスキャンPDFの文字は自動で読み取ります",
       ocrBannerSub: (engine: string) => `${engine}を使用 · 漫画の隣に.mokuroファイルがあればそれを優先`,
-      ocrMissing: "このPCにはOCRエンジンがありません",
+      ocrMissing: "OCRモデルは初めて必要になったときにダウンロードします",
+      ocrMissingSub: (mb: number) => `Hugging FaceのPP-OCRv6 manga · ${mb} MB · このPCで動作`,
+      ocrDownloading: (pct: number) => `OCRモデルをダウンロード中 · ${pct}%`,
+      ocrFailed: "OCRモデルをダウンロードできませんでした",
+      ocrGet: "今すぐダウンロード",
+      ocrRetry: "再試行",
       pdfOnImport: "文字のないPDFを追加時に読み取る",
       pdfOnImportSub: "バックグラウンドで読み取るので、そのページに着く頃には辞書を引けます",
       ai: "AI解説",
@@ -219,7 +244,13 @@
   });
 
   let claude = $state<{ available: boolean; version: string; detail: string } | null>(null);
-  let ocr = $state<{ available: boolean; engine: string; detail: string } | null>(null);
+  let relayState = $state<string>("Off");
+  let ocr = $state<OcrStatus | null>(null);
+
+  async function getOcrModel() {
+    await ensureOcrModel((s) => (ocr = s)).catch(() => false);
+    ocr = await api.ocrStatus().catch(() => ocr);
+  }
   let logPath = $state("");
   let server = $state("");
   let user = $state("");
@@ -281,7 +312,12 @@
     api.claudeStatus().then((c) => (claude = c)).catch(() => {});
     api.ocrStatus().then((o) => (ocr = o)).catch(() => {});
     api.readingLogPath().then((p) => (logPath = p)).catch(() => {});
-    const timer = setInterval(() => (now = Date.now()), 30_000);
+    const pollRelay = () => api.relayStatus().then((s) => (relayState = s)).catch(() => {});
+    pollRelay();
+    const timer = setInterval(() => {
+      now = Date.now();
+      pollRelay();
+    }, 3_000);
     return () => clearInterval(timer);
   });
 </script>
@@ -312,6 +348,14 @@
           />
         </fieldset>
         <p class="hint">{t.s.relayNote}</p>
+        {#if settings["hachidori.link"]}
+          <Switch
+            checked={settings["hachidori.relay"]}
+            label={t.s.relay}
+            sub={t.s.relayState[settings["hachidori.relay"] ? relayState : "Off"]}
+            onchange={(v) => setSetting("hachidori.relay", v)}
+          />
+        {/if}
         <div class="divider row">
           <span class="grow hint">{t.s.hachidoriSettingsSub}</span>
           <button type="button" class="gel toggle" onclick={() => api.openHachidoriSettings().catch((e) => alert(String(e)))}>{t.s.hachidoriSettings}</button>
@@ -341,9 +385,23 @@
         <div class="banner" class:warn={ocr && !ocr.available}>
           <Icon name={ocr?.available ? "check" : "eye"} size={18} stroke={ocr?.available ? "#2a8c10" : "#a06d00"} />
           <span>
-            <b>{ocr?.available || !ocr ? t.s.ocrBanner : t.s.ocrMissing}</b>
-            <small>{ocr?.available ? t.s.ocrBannerSub(ocr.engine) : ocr?.detail ?? ""}</small>
+            {#if !ocr || ocr.available}
+              <b>{t.s.ocrBanner}</b>
+              <small>{ocr ? t.s.ocrBannerSub(ocr.engine) : ""}</small>
+            {:else if ocr.download.running}
+              <b>{t.s.ocrDownloading(downloadPercent(ocr))}</b>
+              <small>{t.s.ocrMissingSub(Math.round(ocr.size / 1e6))}</small>
+            {:else if ocr.download.error}
+              <b>{t.s.ocrFailed}</b>
+              <small>{ocr.download.error}</small>
+            {:else}
+              <b>{t.s.ocrMissing}</b>
+              <small>{t.s.ocrMissingSub(Math.round(ocr.size / 1e6))}</small>
+            {/if}
           </span>
+          {#if ocr && !ocr.available && !ocr.download.running}
+            <button type="button" class="gel small" onclick={getOcrModel}>{ocr.download.error ? t.s.ocrRetry : t.s.ocrGet}</button>
+          {/if}
         </div>
         <Switch checked={settings["ocr.pdfOnImport"]} label={t.s.pdfOnImport} sub={t.s.pdfOnImportSub} onchange={set("ocr.pdfOnImport")} />
       </Section>

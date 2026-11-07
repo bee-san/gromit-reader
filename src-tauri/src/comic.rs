@@ -131,7 +131,7 @@ pub struct TextLine {
     pub vertical: bool,
     /// x, y, width, height.
     pub bbox: [f32; 4],
-    /// Each character's box, when the engine gives them (OneOCR gives words).
+    /// Each character's box, when known (PP-OCR's, from where each character falls along the line).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chars: Vec<[f32; 4]>,
     /// Font size in pixels, when known (mokuro).
@@ -143,6 +143,10 @@ pub struct TextLine {
 
 #[derive(Deserialize)]
 struct MokuroVolume {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    volume: Option<String>,
     pages: Vec<MokuroPage>,
 }
 
@@ -150,6 +154,9 @@ struct MokuroVolume {
 struct MokuroPage {
     img_width: u32,
     img_height: u32,
+    /// The page's image, relative to the .mokuro file's folder.
+    #[serde(default)]
+    img_path: Option<String>,
     #[serde(default)]
     blocks: Vec<MokuroBlock>,
 }
@@ -167,10 +174,65 @@ struct MokuroBlock {
     bbox: [f32; 4],
 }
 
-/// The `.mokuro` file that belongs to an archive: same folder, same name.
+/// The `.mokuro` file that belongs to a comic: same folder, same name (or the comic is one).
 pub fn mokuro_path(archive: &Path) -> Option<PathBuf> {
+    if is_mokuro(archive) {
+        return Some(archive.to_path_buf());
+    }
     let path = archive.with_extension("mokuro");
     path.is_file().then_some(path)
+}
+
+/// Mokuro's own output: a `.mokuro` file beside a folder of page images.
+pub fn is_mokuro(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mokuro"))
+}
+
+/// A `.mokuro` volume's title ("title volume") and its pages' image paths, in order.
+pub fn parse_mokuro_volume(path: &Path) -> Result<ComicInfo> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let volume: MokuroVolume = serde_json::from_str(&text).context("this .mokuro file isn't valid")?;
+    let pages: Vec<String> = volume.pages.iter().filter_map(|p| p.img_path.clone()).collect();
+    if pages.is_empty() || pages.len() != volume.pages.len() {
+        return Err(anyhow!("this .mokuro file doesn't name its page images"));
+    }
+    let dir = path.parent().unwrap_or(Path::new("."));
+    if !dir.join(&pages[0]).is_file() {
+        return Err(anyhow!("the pages of this .mokuro file aren't beside it (looked for {})", dir.join(&pages[0]).display()));
+    }
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let title = match (volume.title.filter(|t| !t.is_empty()), volume.volume.filter(|v| !v.is_empty())) {
+        // mokuro's volume name often repeats the title already.
+        (Some(t), Some(v)) if v.starts_with(&t) => v,
+        (Some(t), Some(v)) => format!("{t} {v}"),
+        (Some(t), _) => t,
+        (None, Some(v)) => v,
+        (None, None) => stem,
+    };
+    Ok(ComicInfo { title, pages })
+}
+
+/// One page image of a `.mokuro` volume. Only the images it names can be read,
+/// and only from its own folder.
+pub fn mokuro_page(path: &Path, name: &str) -> Result<Vec<u8>> {
+    let info = parse_mokuro_volume(path)?;
+    if !info.pages.iter().any(|p| p == name) {
+        return Err(anyhow!("{name} isn't a page of this volume"));
+    }
+    let dir = path.parent().unwrap_or(Path::new(".")).canonicalize()?;
+    let file = dir.join(name).canonicalize().with_context(|| format!("finding {name}"))?;
+    if !file.starts_with(&dir) {
+        return Err(anyhow!("{name} is outside the volume's folder"));
+    }
+    Ok(std::fs::read(file)?)
+}
+
+/// A comic's pages in reading order: an archive's images, or those a `.mokuro` volume names.
+pub fn page_names(path: &Path) -> Result<Vec<String>> {
+    if is_mokuro(path) {
+        return Ok(parse_mokuro_volume(path)?.pages);
+    }
+    Ok(pages(&open(path)?))
 }
 
 /// Reads every page of a `.mokuro` file. Its pages pair with the archive's
@@ -223,6 +285,27 @@ pub fn bounding(quad: &[[f32; 2]]) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_mokuro_folder_volumes_and_nothing_else() {
+        let root = std::env::temp_dir().join(format!("gromit-mokuro-{}", std::process::id()));
+        let dir = root.join("vol");
+        std::fs::create_dir_all(dir.join("pages")).unwrap();
+        std::fs::write(dir.join("pages/001.jpg"), b"page one").unwrap();
+        std::fs::write(root.join("secret.txt"), b"not a page").unwrap();
+        let page = |path: &str| format!(r#"{{"img_width":10,"img_height":10,"img_path":"{path}","blocks":[]}}"#);
+        let mokuro = dir.join("Series - Volume 1.mokuro");
+        std::fs::write(&mokuro, format!(r#"{{"title":"Series","volume":"Series - Volume 1","pages":[{},{}]}}"#, page("pages/001.jpg"), page("../secret.txt"))).unwrap();
+        let info = parse_mokuro_volume(&mokuro).unwrap();
+        assert_eq!(info.title, "Series - Volume 1");
+        assert_eq!(page_names(&mokuro).unwrap(), ["pages/001.jpg", "../secret.txt"]);
+        assert_eq!(mokuro_page(&mokuro, "pages/001.jpg").unwrap(), b"page one");
+        // A page path that leaves the volume's folder, and a name it doesn't list.
+        assert!(mokuro_page(&mokuro, "../secret.txt").is_err());
+        assert!(mokuro_page(&mokuro, "pages/../../secret.txt").is_err());
+        assert_eq!(mokuro_path(&mokuro).as_deref(), Some(mokuro.as_path()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn sorts_pages_naturally() {

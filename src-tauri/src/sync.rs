@@ -158,25 +158,31 @@ pub struct BookInsight {
     pub finished_date: i64,
     /// Seconds per weekday, Monday first.
     pub dow: [i64; 7],
-    /// Recent days: (YYYY-MM-DD, seconds), newest last.
+    /// Every day read: (YYYY-MM-DD, seconds), oldest first.
     pub daily: Vec<(String, i64)>,
 }
 
 /// Reading time across all books for CrossPoint insights.
 pub struct GlobalInsight {
     pub seconds: i64,
-    pub sessions: i64,
     pub completed: i64,
     /// Days since 2000-01-01 of today.
     pub anchor_day: i64,
     /// 730 days of "read that day", bit i is today − i.
     pub history: Vec<bool>,
-    pub streak: i64,
+    /// The all-time longest run of days with reading.
+    pub longest_streak: i64,
     pub dow: [i64; 7],
-    /// Morning, afternoon, evening, night.
+    /// Matcha's parts of the day: 6–12, 12–18, 18–24, 0–6.
     pub tod: [i64; 4],
+    /// Every day read: (YYYY-MM-DD, seconds), oldest first.
     pub daily: Vec<(String, i64)>,
 }
+
+/// Matcha's batch sizes (src/stats/StatsSync.h).
+const DAYS_PER_UPLOAD: usize = 20;
+const ITEMS_PER_UPLOAD: usize = 5;
+const DAYS_PER_ITEM: usize = 20;
 
 fn accepted(body: &str, key: &str, expected: usize) -> bool {
     serde_json::from_str::<Value>(body)
@@ -185,34 +191,50 @@ fn accepted(body: &str, key: &str, expected: usize) -> bool {
         .is_some_and(|n| n as usize == expected)
 }
 
-/// Sends reading time: the books (5 at a time, 20 days each) and the totals.
-pub fn put_insights(account: &Account, books: &[BookInsight], global: &GlobalInsight) -> Result<()> {
+fn days_json(days: &[(String, i64)]) -> Vec<Value> {
+    days.iter().map(|(d, s)| json!({ "date": d, "seconds": s })).collect()
+}
+
+/// Sends reading time the way Matcha does (src/stats/StatsSync.cpp): the
+/// days from `sent` (the last day sent before, again, as its minutes may have
+/// grown; everything when empty) on. Each book goes as items of 20 days, five
+/// items a request, with one item even when it has no new day, as its totals
+/// still change; then the totals, 20 days a request. The server keeps the
+/// larger value for a day sent twice. Returns the last day sent.
+pub fn put_insights(account: &Account, books: &[BookInsight], global: &GlobalInsight, sent: &str) -> Result<Option<String>> {
     use base64::Engine;
-    if !books.is_empty() {
-        let docs: Vec<Value> = books
-            .iter()
-            .map(|b| json!({ "document": b.document, "filename": b.file_name, "language": b.language }))
-            .collect();
+    let new_days = |daily: &[(String, i64)]| daily.iter().filter(|(d, _)| d.as_str() >= sent).cloned().collect::<Vec<_>>();
+    let mut last: Option<String> = None;
+    let mut items = Vec::new();
+    let mut docs = Vec::new();
+    for b in books {
+        let days = new_days(&b.daily);
+        // The file name and language go with a book's first upload: nothing sent yet, or it's newer than that.
+        if sent.is_empty() || b.daily.first().is_some_and(|(d, _)| d.as_str() >= sent) {
+            docs.push(json!({ "document": b.document, "filename": b.file_name, "language": b.language }));
+        }
+        if let Some((d, _)) = days.last() {
+            last = last.max(Some(d.clone()));
+        }
+        let chunks: Vec<&[(String, i64)]> = if days.is_empty() { vec![&[]] } else { days.chunks(DAYS_PER_ITEM).collect() };
+        for chunk in chunks {
+            items.push(json!({
+                "document": b.document, "v": 5, "sessions": b.sessions, "seconds": b.seconds, "pages": 0,
+                "completed": b.completed, "avg_fwd": 0, "pace_n": 0, "eta": 0,
+                "start_manual": false, "finish_manual": false,
+                "start_date": b.start_date, "finished_date": b.finished_date,
+                "dow": b.dow, "tod": [0, 0, 0, 0], "daily": days_json(chunk),
+            }));
+        }
+    }
+    if !docs.is_empty() {
         let (status, body) = put(account, "/api/v1/documents", &json!({ "items": docs }))?;
         ok(status, &body, "Sending the book list")?;
     }
-    for chunk in books.chunks(5) {
-        let items: Vec<Value> = chunk
-            .iter()
-            .map(|b| {
-                let daily: Vec<Value> = b.daily.iter().rev().take(20).rev().map(|(d, s)| json!({ "date": d, "seconds": s })).collect();
-                json!({
-                    "document": b.document, "v": 5, "sessions": b.sessions, "seconds": b.seconds, "pages": 0,
-                    "completed": b.completed, "avg_fwd": 0, "pace_n": 0, "eta": 0,
-                    "start_manual": false, "finish_manual": false,
-                    "start_date": b.start_date, "finished_date": b.finished_date,
-                    "dow": b.dow, "tod": [0, 0, 0, 0], "daily": daily,
-                })
-            })
-            .collect();
-        let (status, body) = put(account, "/api/v1/stats/books", &json!({ "device_id": account.device_id, "items": items }))?;
+    for batch in items.chunks(ITEMS_PER_UPLOAD) {
+        let (status, body) = put(account, "/api/v1/stats/books", &json!({ "device_id": account.device_id, "items": batch }))?;
         ok(status, &body, "Sending reading time")?;
-        if !accepted(&body, "accepted", chunk.len()) {
+        if !accepted(&body, "accepted", batch.len()) {
             return Err(anyhow!("The sync server didn't accept every book's reading time"));
         }
     }
@@ -222,25 +244,111 @@ pub fn put_insights(account: &Account, books: &[BookInsight], global: &GlobalIns
             bits[i / 8] |= 1 << (i % 8);
         }
     }
-    let daily: Vec<Value> = global.daily.iter().rev().take(20).rev().map(|(d, s)| json!({ "date": d, "seconds": s })).collect();
-    let body = json!({
-        "device_id": account.device_id, "device": DEVICE, "v": 5,
-        "sessions": global.sessions, "seconds": global.seconds, "pages": 0, "completed": global.completed,
-        "anchor_day": global.anchor_day,
-        "history_b64": base64::engine::general_purpose::STANDARD.encode(&bits),
-        "streak": global.streak, "dow": global.dow, "tod": global.tod, "daily": daily,
-    });
-    let (status, text) = put(account, "/api/v1/stats/global", &body)?;
-    ok(status, &text, "Sending reading totals")?;
-    if !accepted(&text, "accepted_daily", daily.len()) {
-        return Err(anyhow!("The sync server didn't accept every day's reading time"));
+    let history = base64::engine::general_purpose::STANDARD.encode(&bits);
+    let days = new_days(&global.daily);
+    let chunks: Vec<&[(String, i64)]> = if days.is_empty() { vec![&[]] } else { days.chunks(DAYS_PER_UPLOAD).collect() };
+    for chunk in chunks {
+        let body = json!({
+            "device_id": account.device_id, "device": DEVICE, "v": 5,
+            // Sessions are counted per book only, as Matcha does.
+            "sessions": 0, "seconds": global.seconds, "pages": 0, "completed": global.completed,
+            "anchor_day": global.anchor_day, "history_b64": history,
+            "streak": global.longest_streak, "dow": global.dow, "tod": global.tod, "daily": days_json(chunk),
+        });
+        let (status, text) = put(account, "/api/v1/stats/global", &body)?;
+        ok(status, &text, "Sending reading totals")?;
+        if !accepted(&text, "accepted_daily", chunk.len()) {
+            return Err(anyhow!("The sync server didn't accept every day's reading time"));
+        }
     }
-    Ok(())
+    if let Some((d, _)) = days.last() {
+        last = last.max(Some(d.clone()));
+    }
+    Ok(last)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    /// A CrossPoint stand-in: records each PUT (path, body) and accepts all of it.
+    fn fake_server() -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let path = first.split(' ').nth(1).unwrap_or("").to_string();
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = v.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let reply = match path.as_str() {
+                    "/api/v1/stats/books" => json!({ "accepted": body["items"].as_array().map_or(0, Vec::len) }),
+                    "/api/v1/stats/global" => json!({ "accepted_daily": body["daily"].as_array().map_or(0, Vec::len) }),
+                    _ => json!({}),
+                }
+                .to_string();
+                log.lock().unwrap().push((path, body));
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+            }
+        });
+        (url, seen)
+    }
+
+    #[test]
+    fn insights_go_up_in_matcha_sized_batches() {
+        let (server, seen) = fake_server();
+        let account = Account { server, user: "u".into(), key: md5_hex("p"), device_id: "gromit-test".into() };
+        let days = |n: i64| (0..n).map(|i| (format!("2026-{:02}-{:02}", 1 + i / 28, 1 + i % 28), 60 + i)).collect::<Vec<_>>();
+        let book = |name: &str, n: i64| BookInsight {
+            document: md5_hex(name), file_name: name.into(), language: "ja".into(), sessions: 3, seconds: 900,
+            completed: false, start_date: 0, finished_date: 0, dow: [0; 7], daily: days(n),
+        };
+        let books = vec![book("a.epub", 45), book("b.epub", 3), book("c.epub", 0)];
+        let global = GlobalInsight {
+            seconds: 900, completed: 0, anchor_day: 9_800, history: vec![true; 730], longest_streak: 45,
+            dow: [0; 7], tod: [1, 2, 3, 4], daily: days(45),
+        };
+        // The first time: everything.
+        let last = put_insights(&account, &books, &global, "").unwrap();
+        assert_eq!(last.as_deref(), Some(days(45)[44].0.as_str()));
+        let requests = std::mem::take(&mut *seen.lock().unwrap());
+        let paths: Vec<&str> = requests.iter().map(|(p, _)| p.as_str()).collect();
+        // Book a: 3 items (20 + 20 + 5 days), b: 1, c: 1 with no days = 5 items, one request.
+        assert_eq!(paths, ["/api/v1/documents", "/api/v1/stats/books", "/api/v1/stats/global", "/api/v1/stats/global", "/api/v1/stats/global"]);
+        assert_eq!(requests[0].1["items"].as_array().unwrap().len(), 3);
+        let items = requests[1].1["items"].as_array().unwrap();
+        assert_eq!(items.iter().map(|i| i["daily"].as_array().unwrap().len()).collect::<Vec<_>>(), [20, 20, 5, 3, 0]);
+        let globals: Vec<&Value> = requests[2..].iter().map(|(_, b)| b).collect();
+        assert_eq!(globals.iter().map(|g| g["daily"].as_array().unwrap().len()).collect::<Vec<_>>(), [20, 20, 5]);
+        assert!(globals.iter().all(|g| g["sessions"] == 0 && g["streak"] == 45));
+        // Later: only the last day sent onwards, and no book list again.
+        let marker = days(45)[42].0.clone();
+        put_insights(&account, &books, &global, &marker).unwrap();
+        let requests = std::mem::take(&mut *seen.lock().unwrap());
+        assert_eq!(requests.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["/api/v1/stats/books", "/api/v1/stats/global"]);
+        assert_eq!(requests[0].1["items"].as_array().unwrap().iter().map(|i| i["daily"].as_array().unwrap().len()).collect::<Vec<_>>(), [3, 0, 0]);
+        assert_eq!(requests[1].1["daily"].as_array().unwrap().len(), 3);
+    }
 
     #[test]
     fn ids_and_servers() {

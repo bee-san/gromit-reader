@@ -182,6 +182,52 @@ export interface Availability {
   detail: string;
 }
 
+/** A series in mokuro.moe's catalog (manga already run through mokuro). */
+export interface MoeSeries {
+  name: string;
+  cover: string | null;
+  volume_count: number;
+  latest_volume_modified: number;
+  total_pages: number;
+  total_chars: number;
+  damaged_volumes?: number;
+  titles?: { native?: string; romaji?: string; english?: string };
+  community?: { score?: number; tags?: string[]; genres?: string[] };
+}
+
+export interface MoeVolume {
+  name: string;
+  cover: string | null;
+  page_count: number;
+  missing_pages?: number;
+  ocr_pending?: boolean;
+  /** Set when the volume is in the library. */
+  bookId: string | null;
+}
+
+/** A volume being added from mokuro.moe. */
+export interface MoeJob {
+  series: string;
+  volume: string;
+  title: string;
+  state: "queued" | "downloading" | "downloaded" | "done" | "failed";
+  done: number;
+  total: number;
+  error: string | null;
+  bookId: string | null;
+}
+
+/** A cover from mokuro.moe's catalog (a small JPEG/WebP). */
+export const moeCover = (path: string) => `https://mokuro.moe/catalog/api/cover?path=${encodeURIComponent(path)}`;
+
+/** The OCR model: here (available) or not yet, and its download. */
+export interface OcrStatus extends Availability {
+  engine: string;
+  /** Bytes to download. */
+  size: number;
+  download: { running: boolean; done: number; total: number; error: string | null };
+}
+
 export interface ExplainRequest {
   /** line: one line explained; scene: the story so far; vn: VN mode's JSON card (points + scene). */
   kind: "line" | "scene" | "vn";
@@ -229,7 +275,41 @@ function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
 }
 
 /** Minutes east of UTC, for grouping reading by local day. */
-export const tzOffsetMin = () => -new Date().getTimezoneOffset();
+let zoneCache: { day: number; changes: [number, number][] } | null = null;
+
+/**
+ * This computer's time zone for the backend, which groups reading into local
+ * days: the UTC offsets (minutes east) it has had over the last six years and
+ * when each began, oldest first, so daylight saving doesn't move old reading
+ * to another date.
+ */
+export function timeZone(): [number, number][] {
+  const DAY = 86_400_000;
+  const today = Math.floor(Date.now() / DAY);
+  if (zoneCache?.day === today) return zoneCache.changes;
+  const offset = (t: number) => -new Date(t).getTimezoneOffset();
+  const changes: [number, number][] = [];
+  let t = (today + 1) * DAY;
+  let current = offset(t);
+  for (const stop = t - 6 * 366 * DAY; t > stop; t -= DAY) {
+    const before = offset(t - DAY);
+    if (before === current) continue;
+    // The change is within this day: find the millisecond.
+    let lo = t - DAY;
+    let hi = t;
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (offset(mid) === before) lo = mid;
+      else hi = mid;
+    }
+    changes.push([hi, current]);
+    current = before;
+  }
+  changes.push([-8.64e15, current]);
+  changes.reverse();
+  zoneCache = { day: today, changes };
+  return changes;
+}
 
 export const api = {
   importBooks: (paths: string[]) => call<ImportOutcome>("import_books", { paths }),
@@ -251,15 +331,24 @@ export const api = {
   takeLaunchFiles: () => call<string[]>("take_launch_files"),
   logPage: (page: PageRead) => call<void>("log_page", { page }),
   readingLogPath: () => call<string>("reading_log_path"),
-  writeTextFile: (path: string, text: string) => call<void>("write_text_file", { path, text }),
-  readingStats: () => call<ReadingStats>("reading_stats", { tzOffsetMin: tzOffsetMin() }),
+  /** Asks where to save, then saves; false if the dialog was cancelled. */
+  exportText: (fileName: string, filter: string, extension: string, text: string) =>
+    invoke<boolean>("export_text", { fileName, filter, extension, text }),
+  readingStats: () => call<ReadingStats>("reading_stats", { tz: timeZone() }),
   devicePositions: () => call<DevicePosition[]>("device_positions"),
   /** The book's pictures in reading order, with the spine item that first shows each. */
   bookImages: (id: string) => call<{ path: string; chapter: number }[]>("book_images", { id }),
   listFolder: (path: string, kind: "image" | "audio") => call<string[]>("list_folder", { path, kind }),
   comicText: (id: string, page: number) => call<TextPage | null>("comic_text", { id, page }),
   ocrImage: (id: string, page: number, image: string) => call<TextPage>("ocr_image", { id, page, image }),
-  ocrStatus: () => call<Availability & { engine: string }>("ocr_status"),
+  ocrStatus: () => call<OcrStatus>("ocr_status"),
+  moeLibrary: (refresh = false) => call<MoeSeries[]>("moe_library", { refresh }),
+  moeSeries: (name: string) => call<{ name: string; cover: string | null; volumes: MoeVolume[] }>("moe_series", { name }),
+  /** Queues a volume's download; it joins the library, as `title`, when it's done. */
+  moeDownload: (series: string, volume: string, title: string) => call<MoeJob[]>("moe_download", { series, volume, title }),
+  moeJobs: () => call<MoeJob[]>("moe_jobs"),
+  /** Starts downloading the OCR model, if it isn't here or on its way. */
+  ocrDownload: () => call<OcrStatus>("ocr_download"),
   ocrProgress: (id: string) => call<number>("ocr_progress", { id }),
   saveCover: (id: string, image: string) => call<void>("save_cover", { id, image }),
   claudeStatus: () => call<Availability & { version: string }>("claude_status"),
@@ -271,9 +360,11 @@ export const api = {
   syncLogout: () => call<void>("sync_logout"),
   syncPull: (id: string) => call<RemoteProgress | null>("sync_pull", { id }),
   syncPush: (id: string, progress: string, percentage: number) => call<void>("sync_push", { id, progress, percentage }),
-  syncNow: () => call<SyncResult>("sync_now", { tzOffsetMin: tzOffsetMin() }),
+  syncNow: () => call<SyncResult>("sync_now", { tz: timeZone() }),
   // Window-side commands (lib.rs).
   hachidoriInfo: () => invoke<HachidoriInfo>("hachidori_info"),
   hachidoriStart: () => invoke<boolean>("hachidori_start"),
+  /** The built-in relay: Off, Running, Anki (Anki's add-on relays) or PortBusy. */
+  relayStatus: () => invoke<"Off" | "Running" | "Anki" | "PortBusy">("relay_status"),
   openHachidoriSettings: () => invoke<void>("open_hachidori_settings"),
 };

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rs } from "$lib/reader/strings";
   interface Props {
     vertical: boolean;
     furigana: boolean;
@@ -16,19 +17,19 @@
 </script>
 
 <div class="display" class:stacked>
-  <div class="seg layout" role="group" aria-label="Text direction">
+  <div class="seg layout" role="group" aria-label={rs.s.textDirection}>
     <button type="button" class="gel toggle" lang="ja" aria-pressed={vertical} onclick={() => onvertical(true)}>縦書き</button>
     <button type="button" class="gel toggle" lang="ja" aria-pressed={!vertical} onclick={() => onvertical(false)}>横書き</button>
   </div>
   <div class="row">
     <button type="button" class="gel toggle furigana" aria-pressed={furigana} onclick={() => onfurigana(!furigana)}>
-      <ruby lang="ja">字<rt>じ</rt></ruby>Furigana
+      <ruby lang="ja">字<rt>じ</rt></ruby>{rs.s.furigana}
     </button>
-    <div class="seg" role="group" aria-label="Text size">
-      <button type="button" class="gel" aria-label="Smaller text" onclick={onsmaller}>A−</button>
-      <button type="button" class="gel big" aria-label="Larger text" onclick={onlarger}>A+</button>
+    <div class="seg" role="group" aria-label={rs.s.textSize}>
+      <button type="button" class="gel" aria-label={rs.s.smaller} onclick={onsmaller}>A−</button>
+      <button type="button" class="gel big" aria-label={rs.s.larger} onclick={onlarger}>A+</button>
     </div>
-    <button type="button" class="gel toggle mark" aria-pressed={bookmarked} aria-label="Bookmark this page" title="Bookmark this page" onclick={onbookmark}>
+    <button type="button" class="gel toggle mark" aria-pressed={bookmarked} aria-label={rs.s.bookmarkPage} title={rs.s.bookmarkPage} onclick={onbookmark}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h11v17L12 16.5l-5.5 4z" fill={bookmarked ? "#e2442a" : "none"} /></svg>
     </button>
   </div>

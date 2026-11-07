@@ -12,6 +12,15 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Scripts (no Origin) and pages served from this computer (the Vite dev
+/// server, serve-build.mjs) may call; a website open in a browser meanwhile
+/// may not, as the backend can import files and change settings.
+fn allowed(origin: Option<&str>) -> bool {
+    let Some(origin) = origin else { return true };
+    let host = origin.strip_prefix("http://").and_then(|rest| rest.split([':', '/']).next()).unwrap_or("");
+    host == "localhost" || host == "127.0.0.1"
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let dir = PathBuf::from(args.next().expect("usage: gromit-devserver <data dir> [port]"));
@@ -22,7 +31,12 @@ fn main() {
     for mut request in server.incoming_requests() {
         let backend = backend.clone();
         std::thread::spawn(move || {
-            let cors = tiny_http::Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap();
+            let origin = request.headers().iter().find(|h| h.field.equiv("Origin")).map(|h| h.value.as_str().to_string());
+            if !allowed(origin.as_deref()) {
+                let _ = request.respond(tiny_http::Response::from_string("only pages on this computer").with_status_code(403));
+                return;
+            }
+            let cors = tiny_http::Header::from_bytes("Access-Control-Allow-Origin", origin.as_deref().unwrap_or("*")).unwrap();
             let url = request.url().to_string();
             if request.method() == &tiny_http::Method::Options {
                 let _ = request.respond(

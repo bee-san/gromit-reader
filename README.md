@@ -1,6 +1,6 @@
 # Gromit Reader
 
-A Japanese-first book reader for Windows, with a Frutiger Aero look. It has vertical text (縦書き), Hachidori pop-ups, a VN mode, manga and scanned-PDF OCR, Matcha-compatible stats and sync, and a reading log for Tidepool.
+A Japanese-first book reader for Windows, with a Frutiger Aero look. It has vertical text (縦書き), Hachidori pop-ups, a VN mode, manga with mokuro text or OCR (and the mokuro.moe catalog), Matcha-compatible stats and sync, Claude explanations, and a reading log for Tidepool.
 
 ![Reading 吾輩は猫である in vertical text](docs/media/reader-vertical.png)
 
@@ -8,26 +8,60 @@ A Japanese-first book reader for Windows, with a Frutiger Aero look. It has vert
 |---|---|
 | ![Turning pages in vertical text](docs/media/page-turns.gif) | ![The same sentence stays on screen through bigger text, horizontal text and furigana off](docs/media/keep-your-place.gif) |
 
-| Library | Notes and bookmarks |
+| Library | VN mode |
 |---|---|
-| ![The library, with covers and progress](docs/media/library.png) | ![The notes panel beside the page](docs/media/notes.png) |
-| **Full screen, with settings & stats** | **Horizontal text (横書き)** |
-| ![Full screen with the settings and stats drawer](docs/media/fullscreen-drawer.png) | ![The same book in horizontal text](docs/media/reader-horizontal.png) |
+| ![The library: continue reading, today's minutes, shelves](docs/media/library.png) | ![VN mode: one sentence at a time, with a backlog](docs/media/vn-mode.png) |
+| **Insights** | **Highlights** |
+| ![Insights: today, streak, this week, reading board, calendar](docs/media/insights.png) | ![Highlights in four colours, by book](docs/media/highlights.png) |
+| **Select text to highlight, note or explain** | **Notes and bookmarks** |
+| ![The selection bar: colours, note, explain](docs/media/highlighting.png) | ![The notes panel beside the page](docs/media/notes.png) |
+| **Full screen, with settings & stats** | **Sync & settings** |
+| ![Full screen with the settings and stats drawer](docs/media/fullscreen-drawer.png) | ![Settings: Hachidori, Anki, OCR, Claude, Matcha, VN mode, Tidepool](docs/media/settings.png) |
+| **Horizontal text (横書き)** | **日本語 interface** |
+| ![The same book in horizontal text](docs/media/reader-horizontal.png) | ![The library in Japanese](docs/media/library-ja.png) |
 
-Screenshots are of public-domain books from [Aozora Bunko](https://www.aozora.gr.jp/). `node scripts/dev/demo-media.mjs` regenerates them. Hachidori's pop-up only appears in the Windows app, so it isn't in these.
+Screenshots are of public-domain books from [Aozora Bunko](https://www.aozora.gr.jp/). Insights shows a sample reading history. Hachidori's pop-up only appears in the Windows app, so it isn't in these. `node scripts/dev/demo-media.mjs` regenerates them.
 
-**Status: early work in progress.** The library and the EPUB reader work: vertical and horizontal pages, furigana, notes, bookmarks, a contents menu, full screen with a settings & stats drawer, and a per-page reading log. Hachidori's engine host page and setup script are written and were checked in Chromium, but they haven't been tried in WebView2 on Windows yet. VN mode, manga/OCR, Matcha sync and Insights are still to come. See `docs/PLAN.md`.
+## What it does
 
-## What's here
+- **Reading.**
+  - EPUBs in vertical or horizontal text, with ruby, a contents menu and full screen.
+  - **Exact places:** your place is kept by character, so changing font size, window size, layout or furigana never loses it.
+  - **Notes, bookmarks and highlights** in four colours. Select text and pick a colour; add or edit a note on any of them.
+- **Hachidori pop-ups.**
+  - The real Hachidori extension, inside the app.
+  - It's linked to the Hachidori in your browser, so it uses the dictionaries and Anki setup you already have.
+  - The link runs through Gromit's own relay, so Anki needn't be open. While Anki is open, its Hachidori Relay add-on takes over.
+- **VN mode.**
+  - One sentence at a time, with furigana and a backlog.
+  - Backgrounds are the book's own illustrations, following the story with no spoilers, or your photos. Music comes from a folder.
+  - Auto-advance at your reading speed.
+- **Manga and PDFs.**
+  - **Mokuro'd manga:** a CBZ with its `.mokuro` beside it, or mokuro's own output (a `.mokuro` file and its folder of pages).
+  - **The [mokuro.moe](https://mokuro.moe/catalog/) catalog:** browse over a thousand series by genre, rating or wordiness, and add volumes to the library in one click.
+  - **OCR for everything else:** [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga), a 23 MB detector and recognizer fine-tuned on manga. It runs on your PC, about a page every 0.1 s, and is downloaded from Hugging Face the first time a page needs it.
+  - Scanned PDFs are read in the background.
+  - The text is an invisible layer, so Hachidori works on the page. "Attach page to card" adds the page to your last Anki card.
+- **Claude explanations.**
+  - Explain a line's grammar, or the scene so far.
+  - They run through the Claude Code install on your PC, and only ever see what you've already read.
+- **Insights.**
+  - Today's minutes against a goal, streaks, the week, best day and reading speed.
+  - A 26-week calendar, per-book times, and the last book you finished.
+- **Matcha sync.**
+  - Reading positions through KOReader sync on a CrossPoint server. Positions travel as real xpointers, so Matcha lands on the same sentence.
+  - Reading time through CrossPoint's insights.
+- **Tidepool.**
+  - Every page read goes into `reading-log.sqlite`, counted the way GameSentenceMiner and Tidepool count characters.
+  - The window title names the book.
+- **English and 日本語** interfaces.
 
-| Path | What it is |
-|---|---|
-| `design/` | The design canvas: one `.dc.html` artboard per screen plus `canvas.json` (layout and titles). They were made on claude.ai and use its Design canvas format, so they open there, not as plain web pages. |
-| `docs/PLAN.md` | The tech stack, the decisions from the design review, how Hachidori runs inside the app, what Tidepool and Matcha expect, and what's next. |
-| `src-tauri/` | Rust core (Tauri 2): EPUB parsing, the library and reading-log databases, the `book://` file server, and Hachidori loading. |
-| `src-tauri/hachidori-addon/` | Our page that runs Hachidori's dictionary engine and links it to your browser's Hachidori. |
-| `scripts/prepare-hachidori.mjs` | Downloads and checks the pinned Hachidori release and turns it into Gromit's copy. |
-| `src/` | The SvelteKit UI: the Aero shell, the library, and the reader. |
+## Status
+
+Everything above is built.
+
+- **Checked on Linux:** each screen, against the real backend in headless Chromium (the engine WebView2 uses), under the app's Content-Security-Policy. That includes OCR with the real model and adding volumes from mokuro.moe.
+- **Untested,** because it needs Windows: the Hachidori extension inside WebView2, the installer, and sync against a real CrossPoint server. `docs/PLAN.md` lists exactly what still needs a Windows check.
 
 ## Running it
 
@@ -39,24 +73,33 @@ npm run prepare:hachidori   # Windows: puts Hachidori into the app
 npm run tauri dev
 ```
 
-`npm run release` builds the Windows installer with Hachidori bundled.
+`npm run release` builds the Windows installer, with Hachidori bundled and `.epub` and `.cbz` files opening in Gromit Reader.
 
-**Dictionary pop-ups** use the Hachidori in your browser, through Anki:
+**Dictionary pop-ups** use the Hachidori in your browser:
 
-- Keep Anki open with the Hachidori Relay add-on. Hachidori's Settings → Sharing offers to download the add-on.
-- Gromit Reader links to your browser's Hachidori by itself.
-- The Hachidori chip in the Library shows whether the link is up, and lets you turn it off.
+- Gromit runs the relay your browser's Hachidori shares itself through (on `127.0.0.1:8771`), and links to it by itself. Sharing is on in Hachidori from install.
+- When Anki is open, Gromit steps aside for Anki's Hachidori Relay add-on, which can also share with your other computers.
+- Settings → Hachidori shows whether the link is up.
 
-<img src="docs/media/hachidori-link.png" alt="The Hachidori chip in the Library, linked to the browser's Hachidori" width="640">
+On Linux and macOS everything works except the pop-ups, as WebKitGTK and WKWebView can't load Hachidori.
 
-Hachidori needs WebView2, so on Linux and macOS the reader works without pop-ups.
-
-To open a book straight away, pass it on the command line: `gromit-reader book.epub`.
+To open a book straight away, pass it on the command line: `gromit-reader book.epub`. A second launch sends its book to the window already open.
 
 **Data lives in `%APPDATA%\Gromit Reader\`.** Set `GROMIT_DATA_DIR` to use another folder.
-- `library.sqlite`: your books, where you are in each, notes, bookmarks and settings.
+- `library.sqlite`: your books, places, notes, highlights, settings and the OCR cache.
 - `reading-log.sqlite`: one row per page read, which Tidepool can absorb.
+- `ppocr-manga\v0.3\`: the OCR model, downloaded from Hugging Face and checked against pinned SHA-256s.
+- `mokuro.moe\`: volumes added from the catalog, each a `.cbz` with its `.mokuro`.
+
+### Working on the UI without Windows
+
+```bash
+npm run dev                                                   # the Vite dev server on :1420
+node scripts/dev/reader-preview.mjs book.epub --out shots/    # screenshots of the reader
+```
+
+`scripts/dev/reader-harness.mjs` starts `gromit-devserver`, the real backend over HTTP (`cargo run --features devserver --bin gromit-devserver`), on a throwaway data folder. It then drives the frontend in headless Chromium, so you can script keys, clicks and screenshots. `scripts/dev/serve-build.mjs` serves `npm run build` with the app's CSP, to check nothing it needs is blocked.
 
 ## Licence
 
-GPL-3.0-or-later. The app loads Hachidori and borrows ideas from chidoripop and Hoshi Reader Desktop, all of which are GPL-3.0.
+GPL-3.0-or-later. The app loads Hachidori and borrows ideas from chidoripop and Hoshi Reader Desktop, all of which are GPL-3.0. The OCR model, [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga), is Apache-2.0 and is downloaded, not bundled.

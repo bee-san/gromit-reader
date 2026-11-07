@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rs } from "$lib/reader/strings";
   import { clock, count } from "$lib/format";
   import type { ReadingSession } from "./session.svelte";
 
@@ -13,18 +14,18 @@
 </script>
 
 <div class="stats" class:compact>
-  <div class="timer" title="Time spent reading this session. It pauses after five minutes without input.">
+  <div class="timer" title={rs.s.sessionHelp}>
     <span class="live" aria-hidden="true"></span>
     <span class="time">{clock(session.activeMs)}</span>
   </div>
   <div class="tiles">
-    <div class="tile"><span>Characters</span><b>{count(session.chars)}</b></div>
+    <div class="tile"><span>{rs.s.characters}</span><b>{count(session.chars)}</b></div>
     <div class="tile">
-      <span>Speed</span>
-      <b>{speed === null ? "—" : count(speed)}{#if speed !== null}<small> /h</small>{/if}</b>
+      <span>{rs.s.speed}</span>
+      <b>{speed === null ? "—" : count(speed)}{#if speed !== null}<small> {rs.s.perHour}</small>{/if}</b>
     </div>
     {#if popups}
-      <div class="tile" title="Hachidori pop-ups opened this session"><span>Pop-ups</span><b>{count(session.popups)}</b></div>
+      <div class="tile" title={rs.s.popupsHelp}><span>{rs.s.popups}</span><b>{count(session.popups)}</b></div>
     {/if}
   </div>
 </div>

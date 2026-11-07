@@ -12,18 +12,78 @@
   "app": {
     "windows": [],
     "security": {
-      "csp": null
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self' 'wasm-unsafe-eval'",
+        "style-src": "'self' 'unsafe-inline' chrome-extension:",
+        "img-src": "'self' data: blob: book: http://book.localhost chrome-extension: https://mokuro.moe",
+        "font-src": "'self' data: book: http://book.localhost chrome-extension:",
+        "media-src": "'self' blob: book: http://book.localhost",
+        "connect-src": "'self' ipc: http://ipc.localhost book: http://book.localhost",
+        "worker-src": "'self' blob:",
+        "frame-src": "'self' chrome-extension:",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'"
+      },
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ]
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "epub"
+        ],
+        "name": "EPUB book",
+        "description": "EPUB book",
+        "role": "Viewer",
+        "mimeType": "application/epub+zip"
+      },
+      {
+        "ext": [
+          "cbz"
+        ],
+        "name": "Comic book",
+        "description": "Comic book (CBZ)",
+        "role": "Viewer",
+        "mimeType": "application/vnd.comicbook+zip"
+      },
+      {
+        "ext": [
+          "mokuro"
+        ],
+        "name": "Mokuro volume",
+        "description": "Manga with Mokuro text",
+        "role": "Viewer",
+        "mimeType": "application/json"
+      }
+    ],
+    "shortDescription": "A Japanese-first book reader",
+    "longDescription": "A Japanese-first book reader for Windows: vertical text, Hachidori pop-ups, VN mode, manga and scanned-PDF OCR, Matcha-compatible stats and sync.",
+    "category": "Education",
+    "windows": {
+      "nsis": {
+        "languages": [
+          "English",
+          "Japanese"
+        ],
+        "displayLanguageSelector": true,
+        "installMode": "currentUser"
+      }
+    }
   }
 }

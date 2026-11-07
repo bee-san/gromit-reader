@@ -13,6 +13,16 @@ const DROP = new Set([
   "script", "style", "link", "meta", "title", "base", "iframe", "frame", "frameset", "object", "embed",
   "applet", "form", "input", "button", "textarea", "select", "option", "noscript", "template", "audio",
   "video", "source", "track", "canvas", "dialog", "foreignobject", "use",
+  // SVG animation can set any attribute, an href included, after cleaning.
+  "animate", "animatemotion", "animatetransform", "set", "discard", "handler", "listener", "mpath",
+]);
+/**
+ * Attributes that hold a URL, whatever their namespace (so xlink:href too).
+ * All are removed; clean() puts back only the book-internal ones it rewrote.
+ */
+const URL_ATTRS = new Set([
+  "href", "src", "srcset", "srcdoc", "action", "formaction", "data", "poster", "background", "codebase",
+  "cite", "longdesc", "usemap", "ping", "lowsrc", "dynsrc", "manifest", "icon", "xml:base", "base",
 ]);
 const XLINK = "http://www.w3.org/1999/xlink";
 
@@ -40,29 +50,28 @@ function clean(root: Element, bookId: string, path: string) {
       el.remove();
       continue;
     }
+    // The links this element needs, read before every URL attribute goes.
+    const src = name === "img" ? (el.getAttribute("src") ?? "") : "";
+    const href = name === "image" || name === "a" ? (el.getAttributeNS(XLINK, "href") ?? el.getAttribute("href") ?? "") : "";
     for (const attr of Array.from(el.attributes)) {
       const n = attr.name.toLowerCase();
-      if (n.startsWith("on") || n === "style" || n === "srcset") {
-        el.removeAttributeNode(attr);
-      }
+      const local = attr.localName.toLowerCase();
+      // data-* too: data-book-href and data-figure are the reader's own markers.
+      const drop =
+        n.startsWith("on") || n.startsWith("data-") || n === "style" ||
+        URL_ATTRS.has(n) || URL_ATTRS.has(local) || /^\s*(javascript|vbscript):/i.test(attr.value);
+      if (drop) el.removeAttributeNode(attr);
     }
     if (name === "img") {
-      const src = el.getAttribute("src") ?? "";
-      el.removeAttribute("src");
-      if (src.startsWith("data:image/")) el.setAttribute("src", src);
+      if (/^data:image\/(png|jpe?g|gif|webp|svg\+xml);/i.test(src)) el.setAttribute("src", src);
       else {
         const target = resolveInBook(path, src);
         if (target) el.setAttribute("src", bookUrl(bookId, target));
       }
     } else if (name === "image") {
-      const href = el.getAttributeNS(XLINK, "href") ?? el.getAttribute("href") ?? "";
-      el.removeAttributeNS(XLINK, "href");
-      el.removeAttribute("href");
       const target = resolveInBook(path, href);
       if (target) el.setAttribute("href", bookUrl(bookId, target));
     } else if (name === "a") {
-      const href = el.getAttribute("href") ?? "";
-      el.removeAttribute("href");
       const target = resolveInBook(path, href);
       if (target) el.setAttribute("data-book-href", target);
     }

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type Section = "library" | "highlights" | "insights" | "settings";
+  export type Section = "library" | "mokuro" | "highlights" | "insights" | "settings";
 </script>
 
 <script lang="ts">
@@ -25,7 +25,7 @@
       linked: (host: string) => `Linked${host ? ` to ${host}` : ""} · relay on :8771`,
       standalone: "Gromit's own dictionaries",
       connecting: "Reconnecting…",
-      notLinked: "Not linked yet: open Anki",
+      notLinked: "Not linked: waiting for your browser",
       starting: "Starting…",
       error: "Engine didn't start",
       windowsOnly: "Windows only",
@@ -38,7 +38,7 @@
       linked: (host: string) => `${host ? `${host}と` : ""}連携中 · リレー :8771`,
       standalone: "Gromitの辞書を使用",
       connecting: "再接続中…",
-      notLinked: "未連携: Ankiを開いてください",
+      notLinked: "未連携: ブラウザを待っています",
       starting: "起動中…",
       error: "エンジンが起動しません",
       windowsOnly: "Windows専用",
@@ -51,6 +51,7 @@
 
   const links: { id: Section; href: string; color: OrbColor; icon: string; label: () => string }[] = [
     { id: "library", href: "/", color: "blue", icon: "books", label: () => tr.s.library },
+    { id: "mokuro", href: "/mokuro", color: "lime", icon: "cloud", label: () => tr.s.mokuro },
     { id: "highlights", href: "/highlights", color: "amber", icon: "highlighter", label: () => tr.s.highlights },
     { id: "insights", href: "/insights", color: "teal", icon: "bars", label: () => tr.s.insights },
     { id: "settings", href: "/settings", color: "silver", icon: "sync", label: () => tr.s.settings },

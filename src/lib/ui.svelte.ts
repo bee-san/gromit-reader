@@ -9,6 +9,11 @@ export const ui = $state({
   focus: false,
   /** The title bar's search text, which the Library and Highlights filter by. */
   search: "",
+  /**
+   * Books opened from Explorer while Gromit was already running (the layout
+   * hears them on any screen); the Library imports and opens them.
+   */
+  openFiles: [] as string[],
 });
 
 /**

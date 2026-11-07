@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rs } from "$lib/reader/strings";
   import type { Snippet } from "svelte";
   import type { TocEntry } from "$lib/api";
   import Contents from "./Contents.svelte";
@@ -28,8 +29,8 @@
 
 <aside class="sheet" aria-labelledby="panel-title">
   <div class="sheet-head">
-    <h2 id="panel-title">Reader settings &amp; stats</h2>
-    <button type="button" class="icon-btn" aria-label="Close panel" onclick={onclose} style="margin-left: auto">
+    <h2 id="panel-title">{rs.s.settingsAndStatsTitle}</h2>
+    <button type="button" class="icon-btn" aria-label={rs.s.closePanel} onclick={onclose} style="margin-left: auto">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
     </button>
   </div>
@@ -39,36 +40,36 @@
   </div>
 
   <section>
-    <span class="eyebrow">Display</span>
+    <span class="eyebrow">{rs.s.display}</span>
     {@render display()}
   </section>
 
   <section class="position">
-    <span class="eyebrow split"><span>Position</span><span class="pct">{Math.round(progress * 100)}%</span></span>
+    <span class="eyebrow split"><span>{rs.s.position}</span><span class="pct">{Math.round(progress * 100)}%</span></span>
     <input
       type="range"
       min="0"
       max="1000"
       value={Math.round(progress * 1000)}
-      aria-label="Position in the book"
+      aria-label={rs.s.positionInBook}
       onchange={(e) => onseek(Number(e.currentTarget.value) / 1000)}
     />
     <span class="left" {lang}>{left}</span>
   </section>
 
   <section>
-    <span class="eyebrow">This session</span>
+    <span class="eyebrow">{rs.s.thisSession}</span>
     <SessionStats {session} {popups} compact />
   </section>
 
   <section>
-    <span class="eyebrow">Contents</span>
+    <span class="eyebrow">{rs.s.contents}</span>
     <Contents {toc} {chapter} {lang} {onpick} />
   </section>
 
   <div class="foot">
-    <button type="button" class="gel silver" onclick={onnotes}>Notes</button>
-    <button type="button" class="gel exit" onclick={onexit}>Exit full screen</button>
+    <button type="button" class="gel silver" onclick={onnotes}>{rs.s.notes}</button>
+    <button type="button" class="gel exit" onclick={onexit}>{rs.s.exitFullScreen}</button>
   </div>
 </aside>
 

@@ -9,6 +9,9 @@ node_modules
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
+# PDF.js run-time files, copied by scripts/copy-pdfjs-assets.mjs
+/static/pdfjs/
+
 # Hachidori copy made by scripts/prepare-hachidori.mjs
 /src-tauri/extensions/
 /src-tauri/hachidori.json

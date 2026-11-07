@@ -5,6 +5,7 @@
 //! Each file's schema is a list of migrations; PRAGMA user_version counts how
 //! many have run. Add new ones to the end of the list, never edit old ones.
 
+use crate::tz::Zone;
 use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -702,18 +703,19 @@ impl Db {
         self.log.lock().map_err(|_| anyhow!("the reading log is unavailable"))
     }
 
-    /// Reading per local day and language. `tz_offset_min` is minutes east of UTC.
-    pub fn daily_stats(&self, tz_offset_min: i64) -> Result<Vec<DayStat>> {
+    /// Reading per local day and language.
+    pub fn daily_stats(&self, zone: &Zone) -> Result<Vec<DayStat>> {
         let conn = self.log()?;
+        let local = zone.sql_local_seconds("started_at");
         let sql = format!(
-            "SELECT date(started_at / 1000 + ?1 * 60, 'unixepoch') AS day,
+            "SELECT date({local}, 'unixepoch') AS day,
                     lower(substr(language, 1, instr(language || '-', '-') - 1)) AS lang,
                     CAST(SUM({PAGE_SECONDS}) AS INTEGER), SUM(chars), SUM(words)
              FROM pages_read GROUP BY day, lang ORDER BY day"
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt
-            .query_map(params![tz_offset_min], |r| {
+            .query_map([], |r| {
                 Ok(DayStat {
                     day: r.get(0)?,
                     language: r.get(1)?,
@@ -758,19 +760,26 @@ impl Db {
     }
 
     /// Seconds read per book and local day: (book_id, YYYY-MM-DD, weekday with 0 Monday, seconds).
-    pub fn book_days(&self, tz_offset_min: i64) -> Result<Vec<(String, String, i64, i64)>> {
+    pub fn book_days(&self, zone: &Zone) -> Result<Vec<(String, String, i64, i64)>> {
         let conn = self.log()?;
+        let local = zone.sql_local_seconds("started_at");
         let sql = format!(
-            "SELECT book_id, date(started_at / 1000 + ?1 * 60, 'unixepoch') AS day,
-                    (CAST(strftime('%w', started_at / 1000 + ?1 * 60, 'unixepoch') AS INTEGER) + 6) % 7,
+            "SELECT book_id, date({local}, 'unixepoch') AS day,
+                    (CAST(strftime('%w', {local}, 'unixepoch') AS INTEGER) + 6) % 7,
                     CAST(SUM({PAGE_SECONDS}) AS INTEGER)
              FROM pages_read GROUP BY book_id, day ORDER BY day"
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt
-            .query_map(params![tz_offset_min], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    pub fn set_title(&self, id: &str, title: &str) -> Result<()> {
+        self.library()?
+            .execute("UPDATE books SET title = ?2 WHERE id = ?1", params![id, title])?;
+        Ok(())
     }
 
     pub fn set_cover(&self, id: &str, cover: &str) -> Result<()> {
@@ -780,21 +789,24 @@ impl Db {
     }
 
     /// Seconds read per weekday and part of the day, in local time.
-    pub fn time_buckets(&self, tz_offset_min: i64) -> Result<Vec<TimeBucket>> {
+    /// The parts are Matcha's (ReadingStatsStore::timeOfDay): 0 morning 6–12, 1 afternoon 12–18,
+    /// 2 evening 18–24, 3 night 0–6.
+    pub fn time_buckets(&self, zone: &Zone) -> Result<Vec<TimeBucket>> {
         let conn = self.log()?;
+        let local = zone.sql_local_seconds("started_at");
         let sql = format!(
             "SELECT (CAST(strftime('%w', t, 'unixepoch') AS INTEGER) + 6) % 7 AS weekday,
-                    CASE WHEN CAST(strftime('%H', t, 'unixepoch') AS INTEGER) BETWEEN 5 AND 11 THEN 0
-                         WHEN CAST(strftime('%H', t, 'unixepoch') AS INTEGER) BETWEEN 12 AND 16 THEN 1
-                         WHEN CAST(strftime('%H', t, 'unixepoch') AS INTEGER) BETWEEN 17 AND 21 THEN 2
+                    CASE WHEN CAST(strftime('%H', t, 'unixepoch') AS INTEGER) BETWEEN 6 AND 11 THEN 0
+                         WHEN CAST(strftime('%H', t, 'unixepoch') AS INTEGER) BETWEEN 12 AND 17 THEN 1
+                         WHEN CAST(strftime('%H', t, 'unixepoch') AS INTEGER) >= 18 THEN 2
                          ELSE 3 END AS part,
                     CAST(SUM(s) AS INTEGER)
-             FROM (SELECT started_at / 1000 + ?1 * 60 AS t, {PAGE_SECONDS} AS s FROM pages_read)
+             FROM (SELECT {local} AS t, {PAGE_SECONDS} AS s FROM pages_read)
              GROUP BY weekday, part"
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt
-            .query_map(params![tz_offset_min], |r| {
+            .query_map([], |r| {
                 Ok(TimeBucket {
                     weekday: r.get(0)?,
                     part: r.get(1)?,
@@ -1034,7 +1046,7 @@ mod tests {
         db.log_page(&at(base, 120, 400)).unwrap();
         db.log_page(&at(base + 3_600_000, 400, 900)).unwrap(); // capped at 300 s
         db.log_page(&at(base + 3_700_000, 1, 50)).unwrap(); // flicked past: no time
-        let days = db.daily_stats(9 * 60).unwrap();
+        let days = db.daily_stats(&Zone::fixed(9 * 60)).unwrap();
         assert_eq!(
             days.iter().map(|d| (d.day.as_str(), d.seconds, d.chars)).collect::<Vec<_>>(),
             [("2026-11-06", 120, 400), ("2026-11-07", 300, 950)]
@@ -1043,9 +1055,12 @@ mod tests {
         let books = db.book_stats().unwrap();
         // Two sessions: the hour-long gap starts a new one.
         assert_eq!((books[0].seconds, books[0].chars, books[0].sessions), (420, 1350, 2));
-        let buckets = db.time_buckets(9 * 60).unwrap();
+        let buckets = db.time_buckets(&Zone::fixed(9 * 60)).unwrap();
         assert_eq!(buckets.iter().map(|b| b.seconds).sum::<i64>(), 420);
-        assert!(buckets.iter().all(|b| b.part == 3)); // 23:30 and 00:30 are night
+        // Matcha's parts: 23:30 is evening, 00:30 is night.
+        let mut parts = buckets.iter().map(|b| (b.part, b.seconds)).collect::<Vec<_>>();
+        parts.sort();
+        assert_eq!(parts, [(2, 120), (3, 300)]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -29,6 +29,8 @@ function freePort() {
 
 function pageScript(port, hachidori) {
   return `(() => {
+  // Anything the app's Content-Security-Policy blocks (see serve-build.mjs).
+  document.addEventListener("securitypolicyviolation", (e) => console.error("CSP blocked " + e.violatedDirective + ": " + (e.blockedURI || "inline") + " at " + e.sourceFile + ":" + e.lineNumber));
   let cb = 1;
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
   window.__TAURI_INTERNALS__ = {
@@ -46,6 +48,10 @@ function pageScript(port, hachidori) {
       switch (cmd) {
         case "hachidori_info": return ${JSON.stringify(hachidori)};
         case "hachidori_start": return true;
+        case "export_text": window.__exported = args; return true;
+        // Events: page.emit() calls the handler a page registered.
+        case "plugin:event|listen": (window.__listeners ??= {})[args.event] = args.handler; return args.handler;
+        case "relay_status": return "Running";
         default: return null;
       }
     },
@@ -149,6 +155,10 @@ export async function launch({ books = [], width = 1280, height = 860, dataDir, 
     books: await call("list_books"),
     console: consoleLines,
     send,
+    /** Sends a Tauri event (such as "open-files") to the handler the page registered for it. */
+    async emit(event, payload) {
+      return page.evaluate(`(() => { const id = window.__listeners?.[${JSON.stringify(event)}]; if (id) window["_" + id]({ event: ${JSON.stringify(event)}, id: 0, payload: ${JSON.stringify(payload)} }); return !!id; })()`);
+    },
     async goto(url) {
       await send("Page.navigate", { url });
       await sleep(400);

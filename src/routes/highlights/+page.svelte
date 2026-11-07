@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { save } from "@tauri-apps/plugin-dialog";
   import { api, HIGHLIGHT_COLORS, type HighlightColor, type LibraryNote } from "$lib/api";
   import { readHref } from "$lib/books";
   import { when } from "$lib/format";
@@ -144,10 +143,8 @@
   }
 
   async function exportMarkdown() {
-    const path = await save({ defaultPath: "highlights.md", filters: [{ name: "Markdown", extensions: ["md"] }] });
-    if (!path) return;
     try {
-      await api.writeTextFile(path, markdown());
+      if (!(await api.exportText("highlights.md", "Markdown", "md", markdown()))) return;
       saved = true;
       setTimeout(() => (saved = false), 2500);
     } catch (e) {
