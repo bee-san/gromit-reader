@@ -1,0 +1,53 @@
+# Installs a release's Windows installer on a GitHub Windows runner and runs
+# scripts/e2e/windows-smoke.mjs against the installed app: Hachidori in
+# WebView2, the relay, OCR, Claude Code through claude.cmd, file associations.
+# The report and screenshots are the run's artifact. Run it by hand with the
+# release's tag (drafts too).
+
+name: Windows end-to-end
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag whose installer to test"
+        required: true
+        default: v0.1.1
+
+permissions:
+  contents: write # reading draft releases
+
+jobs:
+  e2e:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download the installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download ${{ inputs.tag }} -R ${{ github.repository }} -p "*-setup.exe" -D installer
+
+      - name: Install
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem installer -Filter *-setup.exe | Select-Object -First 1
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList "/S"
+          Get-ChildItem "$env:LOCALAPPDATA\Gromit Reader" | Format-Table Name, Length
+
+      - name: Claude Code from npm (claude.cmd)
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Smoke test
+        run: node scripts/e2e/windows-smoke.mjs --out e2e-out
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-e2e
+          path: e2e-out
