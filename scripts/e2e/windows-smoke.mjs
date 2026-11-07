@@ -32,10 +32,27 @@ const HACHIDORI_ID = "bcokjcgaanenchhkiaeccbenkjnmoaba";
 const PORT = 9222;
 
 const checks = [];
+const report = { checks };
+/** Written after every check, so a run that's cut short still leaves its findings. */
+const save = () => fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(report, null, 2));
 function check(name, ok, detail, required = true) {
   checks.push({ name, ok: !!ok, required, detail });
   console.log(`${ok ? "PASS" : required ? "FAIL" : "WARN"}  ${name}${detail === undefined ? "" : `: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`}`);
+  save();
 }
+/** Gives up on `promise` after `ms`, so one stuck call can't hang the run. */
+function timeout(promise, ms, what) {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => (timer = setTimeout(() => reject(new Error(`${what} took over ${ms / 1000} s`)), ms)))]).finally(() => clearTimeout(timer));
+}
+// The whole run gets 15 minutes.
+setTimeout(() => {
+  check("run finished in time", false, "stopped after 15 minutes");
+  try {
+    execFileSync("taskkill", ["/IM", "gromit-reader.exe", "/T", "/F"], { stdio: "ignore" });
+  } catch {}
+  process.exit(1);
+}, 15 * 60_000).unref();
 async function until(fn, ms, every = 500) {
   const end = Date.now() + ms;
   let last;
@@ -131,14 +148,18 @@ async function attach(target) {
       pending.delete(msg.id);
     } else events.push(msg);
   };
-  const send = (method, params = {}) =>
-    new Promise((resolve, reject) => {
-      const n = ++id;
-      pending.set(n, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
-      ws.send(JSON.stringify({ id: n, method, params }));
-    });
-  const evaluate = async (expression) => {
-    const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  const send = (method, params = {}, ms = 30_000) =>
+    timeout(
+      new Promise((resolve, reject) => {
+        const n = ++id;
+        pending.set(n, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
+        ws.send(JSON.stringify({ id: n, method, params }));
+      }),
+      ms,
+      method,
+    );
+  const evaluate = async (expression, ms = 30_000) => {
+    const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, ms);
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
     return r.result.value;
   };
@@ -148,7 +169,7 @@ async function attach(target) {
 // ---- A stand-in for the browser's sharing Hachidori, on the relay's /host ------
 
 function relayHost(origin) {
-  return new Promise((resolve, reject) => {
+  return timeout(new Promise((resolve, reject) => {
     const sock = net.connect(8771, "127.0.0.1");
     const frames = [];
     let buf = Buffer.alloc(0);
@@ -170,6 +191,7 @@ function relayHost(origin) {
         open = true;
         buf = buf.subarray(end + 4);
         resolve({ frames, close: () => sock.destroy() });
+        console.log(`relay: connected to /host as ${origin}`);
       }
       // Server frames are unmasked; the relay sends each message whole.
       while (buf.length >= 2) {
@@ -189,13 +211,13 @@ function relayHost(origin) {
         buf = buf.subarray(at + len);
       }
     });
-  });
+  }), 10_000, "connecting to the relay");
 }
 
 // ---- The run -------------------------------------------------------------------
 
 let main;
-const report = { exe, data, checks };
+Object.assign(report, { exe, data });
 try {
   const list = await until(async () => {
     const t = await targets();
@@ -213,11 +235,15 @@ try {
   await main.send("Runtime.enable");
   await main.send("Page.enable");
   const shot = async (name) => {
-    const { data: png } = await main.send("Page.captureScreenshot", { format: "png" });
-    fs.writeFileSync(path.join(out, `${name}.png`), Buffer.from(png, "base64"));
+    try {
+      const { data: png } = await main.send("Page.captureScreenshot", { format: "png" }, 20_000);
+      fs.writeFileSync(path.join(out, `${name}.png`), Buffer.from(png, "base64"));
+    } catch (e) {
+      check(`screenshot ${name}`, false, String(e), false);
+    }
   };
   const invoke = (cmd, args = {}) => main.evaluate(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`);
-  const call = (cmd, args = {}) => invoke("call", { cmd, args });
+  const call = (cmd, args = {}, ms = 30_000) => main.evaluate(`window.__TAURI_INTERNALS__.invoke("call", ${JSON.stringify({ cmd, args })})`, ms);
   const go = (route) => main.send("Page.navigate", { url: new URL(route, base).href });
 
   // The book from the command line opens in the reader.
@@ -305,7 +331,7 @@ try {
   }, 180_000, 1000);
   check("OCR model downloads", model?.available, model?.download ?? "timed out");
   const started = Date.now();
-  const page = await call("comic_text", { id: manga.id, page: 0 }).catch((e) => ({ error: String(e) }));
+  const page = await call("comic_text", { id: manga.id, page: 0 }, 120_000).catch((e) => ({ error: String(e) }));
   const text = (page?.lines ?? []).map((l) => l.text).join(" ");
   check("OCR reads a manga page", /今日は/.test(text) && /天気/.test(text), `${text} (${Date.now() - started} ms)`);
   await go(`/manga?id=${encodeURIComponent(manga.id)}`);
@@ -337,7 +363,7 @@ try {
 } finally {
   main?.close();
   stop();
-  fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(report, null, 2));
+  save();
 }
 const failed = checks.filter((c) => c.required && !c.ok);
 console.log(`\n${checks.filter((c) => c.ok).length} passed, ${failed.length} failed, ${checks.filter((c) => !c.required && !c.ok).length} warnings`);
