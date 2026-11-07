@@ -2,18 +2,123 @@
   import { onMount } from "svelte";
   import { goto } from "$app/navigation";
   import { open } from "@tauri-apps/plugin-dialog";
+  import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { api, bookUrl, type Book } from "$lib/api";
-  import { setDocumentTitle } from "$lib/ui.svelte";
-  import HachidoriStatus from "$lib/HachidoriStatus.svelte";
+  import { api, bookUrl, type Book, type BookStat, type DevicePosition, type LibraryNote, type ReadingStats } from "$lib/api";
+  import { readHref, primaryLanguage } from "$lib/books";
+  import { roughly } from "$lib/format";
+  import { tr } from "$lib/i18n.svelte";
+  import { loadSettings, settings } from "$lib/settings.svelte";
+  import { status, refreshDevices, syncConfigured } from "$lib/status.svelte";
+  import { secondsByDay, streak, weekSeconds, minutes, dayKey } from "$lib/stats";
+  import { ui, setDocumentTitle } from "$lib/ui.svelte";
+  import Page from "$lib/Page.svelte";
+  import Icon from "$lib/Icon.svelte";
+
+  type Shelf = "all" | "reading" | "ja" | "en" | "manga" | "finished";
 
   let books = $state<Book[]>([]);
+  let stats = $state<ReadingStats>({ days: [], books: [] });
+  let highlights = $state<LibraryNote[]>([]);
   let errors = $state<string[]>([]);
   let busy = $state(false);
   let dragging = $state(false);
   let loaded = $state(false);
-  let logPath = $state("");
+  let shelf = $state<Shelf>("all");
   let brokenCovers = $state<Record<string, boolean>>({});
+  let menuFor = $state<string | null>(null);
+
+  const bookStats = $derived(new Map<string, BookStat>(stats.books.map((b) => [b.bookId, b])));
+  const devicesByBook = $derived.by(() => {
+    const out = new Map<string, DevicePosition[]>();
+    for (const d of status.devices) out.set(d.bookId, [...(out.get(d.bookId) ?? []), d]);
+    return out;
+  });
+  const opened = $derived(
+    books.filter((b) => b.lastOpenedAt).sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0)),
+  );
+  const hero = $derived(opened.find((b) => !b.finishedAt) ?? null);
+  const also = $derived(opened.filter((b) => b !== hero && !b.finishedAt).slice(0, 3));
+  const byDay = $derived(secondsByDay(stats.days));
+  const todayMin = $derived(minutes(byDay.get(dayKey(new Date())) ?? 0));
+  const goal = $derived(Math.max(1, settings["insights.dailyGoalMin"]));
+  const run = $derived(streak(byDay));
+  const weekMin = $derived(minutes(weekSeconds(byDay)));
+  const resurfaced = $derived(
+    highlights
+      .filter((h) => Date.now() - h.createdAt > 3 * 86_400_000)
+      .slice(0, 40)
+      .sort(() => Math.random() - 0.5)
+      .slice(0, 2),
+  );
+
+  const shelved = $derived.by(() => {
+    const q = ui.search.trim().toLowerCase();
+    return books.filter((b) => {
+      if (q && !`${b.title} ${b.author}`.toLowerCase().includes(q)) return false;
+      const lang = primaryLanguage(b.language);
+      switch (shelf) {
+        case "reading":
+          return !!b.lastOpenedAt && !b.finishedAt;
+        case "ja":
+          return lang === "ja";
+        case "en":
+          return lang === "en";
+        case "manga":
+          return b.format !== "epub";
+        case "finished":
+          return !!b.finishedAt;
+        default:
+          return true;
+      }
+    });
+  });
+
+  const shelves: { id: Shelf; label: () => string }[] = [
+    { id: "all", label: () => tr.s.shelfAll },
+    { id: "reading", label: () => tr.s.shelfReading },
+    { id: "ja", label: () => tr.s.shelfJapanese },
+    { id: "en", label: () => tr.s.shelfEnglish },
+    { id: "manga", label: () => tr.s.shelfManga },
+    { id: "finished", label: () => tr.s.shelfFinished },
+  ];
+
+  function pct(b: Book) {
+    return Math.round(Math.min(1, Math.max(0, b.progress)) * 100);
+  }
+
+  /** "34% · about 25 h left at your pace", from this book's reading so far. */
+  function whereLine(b: Book): string {
+    const parts = [`${pct(b)}%`];
+    if (b.format !== "epub") parts.unshift(tr.s.pageOf(b.chapter + 1, Math.max(1, b.pages)));
+    const s = bookStats.get(b.id);
+    const all = stats.books.reduce((a, x) => ({ c: a.c + x.chars, t: a.t + x.seconds }), { c: 0, t: 0 });
+    const speed = s && s.seconds >= 600 ? s.chars / (s.seconds / 3600) : all.t >= 600 ? all.c / (all.t / 3600) : 0;
+    if (s && speed > 0 && b.progress >= 0.02 && b.progress < 1 && s.chars > 500) {
+      const remaining = (s.chars / b.progress) * (1 - b.progress);
+      parts.push(tr.s.leftAtPace(roughly((remaining / speed) * 3_600_000)));
+    }
+    return parts.join(" · ");
+  }
+
+  /** Other devices' places in a book, with this PC's. */
+  function furthest(b: Book): { device: string; percentage: number; mine: boolean }[] {
+    const list = [{ device: tr.s.thisPC, percentage: b.progress, mine: true }];
+    for (const d of devicesByBook.get(b.id) ?? []) list.push({ device: d.device, percentage: d.percentage, mine: false });
+    return list.sort((x, y) => y.percentage - x.percentage);
+  }
+
+  /** A device ahead of this PC in a book, for the shelf badge. */
+  function aheadDevice(b: Book): DevicePosition | null {
+    const ahead = (devicesByBook.get(b.id) ?? []).filter((d) => d.percentage > b.progress + 0.005);
+    return ahead.sort((x, y) => y.percentage - x.percentage)[0] ?? null;
+  }
+
+  function shortDevice(name: string): string {
+    if (/xteink/i.test(name)) return "X4";
+    if (/m5/i.test(name)) return "M5";
+    return name.split(/\s+/)[0].slice(0, 8);
+  }
 
   async function refresh() {
     try {
@@ -23,18 +128,20 @@
     } finally {
       loaded = true;
     }
+    api.readingStats().then((s) => (stats = s)).catch(() => {});
+    api.libraryNotes(["highlight"]).then((h) => (highlights = h)).catch(() => {});
   }
 
   /** Adds books to the library; returns the ones added. */
   async function importPaths(paths: string[]): Promise<Book[]> {
-    const epubs = paths.filter((p) => p.toLowerCase().endsWith(".epub"));
-    if (epubs.length === 0) {
-      errors = ["Only EPUB files can be added for now."];
+    const accepted = paths.filter((p) => /\.(epub|cbz|zip|pdf)$/i.test(p));
+    if (accepted.length === 0) {
+      errors = [tr.s.onlyBooks];
       return [];
     }
     busy = true;
     try {
-      const outcome = await api.importBooks(epubs);
+      const outcome = await api.importBooks(accepted);
       errors = outcome.errors;
       await refresh();
       return outcome.books;
@@ -46,33 +153,43 @@
     }
   }
 
-  /** Books named on the command line ("Open with Gromit Reader") are added and the first one opened. */
-  async function openLaunchFiles() {
-    const files = await api.takeLaunchFiles().catch(() => []);
-    if (files.length === 0) return;
-    const added = await importPaths(files);
-    if (added.length > 0 && errors.length === 0) read(added[0]);
-  }
-
   async function addBooks() {
-    const picked = await open({ multiple: true, filters: [{ name: "EPUB books", extensions: ["epub"] }] });
+    const picked = await open({
+      multiple: true,
+      filters: [{ name: "Books", extensions: ["epub", "cbz", "zip", "pdf"] }],
+    });
     if (!picked) return;
     await importPaths(Array.isArray(picked) ? picked : [picked]);
   }
 
-  function read(book: Book) {
-    goto(`/read?id=${encodeURIComponent(book.id)}`);
+  /** Books opened with Gromit Reader (on the command line, or from a second launch) are added and the first opened. */
+  async function openFiles(files: string[]) {
+    if (files.length === 0) return;
+    const added = await importPaths(files);
+    if (added.length > 0 && errors.length === 0) goto(readHref(added[0]));
   }
 
-  function percent(book: Book) {
-    return Math.round(Math.min(1, Math.max(0, book.progress)) * 100);
+  async function toggleFinished(b: Book) {
+    menuFor = null;
+    await api.setFinished(b.id, !b.finishedAt).catch((e) => (errors = [String(e)]));
+    await refresh();
+  }
+
+  async function remove(b: Book) {
+    menuFor = null;
+    if (!confirm(tr.s.removeConfirm(b.title))) return;
+    await api.removeBook(b.id).catch((e) => (errors = [String(e)]));
+    await refresh();
   }
 
   onMount(() => {
     setDocumentTitle("");
-    refresh().then(openLaunchFiles);
-    api.readingLogPath().then((p) => (logPath = p)).catch(() => {});
-    let unlisten: (() => void) | undefined;
+    loadSettings().then(() => {
+      if (syncConfigured()) refreshDevices();
+    });
+    refresh().then(() => api.takeLaunchFiles().then(openFiles).catch(() => {}));
+    let stopDrop: (() => void) | undefined;
+    let stopOpen: (() => void) | undefined;
     getCurrentWebview()
       .onDragDropEvent((event) => {
         const p = event.payload;
@@ -83,109 +200,214 @@
           importPaths(p.paths);
         }
       })
-      .then((u) => (unlisten = u));
-    return () => unlisten?.();
+      .then((u) => (stopDrop = u))
+      .catch(() => {});
+    listen<string[]>("open-files", (e) => openFiles(e.payload))
+      .then((u) => (stopOpen = u))
+      .catch(() => {});
+    return () => {
+      stopDrop?.();
+      stopOpen?.();
+    };
   });
 </script>
 
-<div class="library">
-  <section class="head glass">
-    <div class="heading">
-      <h1>Library</h1>
-      <span class="count">{books.length} {books.length === 1 ? "book" : "books"}</span>
-    </div>
-    <div class="actions">
-      <HachidoriStatus />
-      <button type="button" class="gel green" onclick={addBooks} disabled={busy}>
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" /></svg>
-        {busy ? "Adding…" : "Add books"}
-      </button>
-    </div>
-  </section>
+{#snippet cover(b: Book, cls: string)}
+  <span class="cover {cls}">
+    {#if b.cover && !brokenCovers[b.id]}
+      <img src={bookUrl(b.id, b.cover)} alt="" loading="lazy" onerror={() => (brokenCovers[b.id] = true)} />
+    {:else}
+      <span class="plain" class:vertical={b.vertical} lang={b.language}>{b.title}</span>
+    {/if}
+    <span class="sheen" aria-hidden="true"></span>
+  </span>
+{/snippet}
 
+<Page current="library" connections devices>
   {#if errors.length}
     <div class="errors glass" role="alert">
       {#each errors as e}<p>{e}</p>{/each}
-      <button type="button" class="gel silver small" onclick={() => (errors = [])}>Dismiss</button>
+      <button type="button" class="gel silver small" onclick={() => (errors = [])}>{tr.s.dismiss}</button>
     </div>
   {/if}
 
-  {#if loaded && books.length === 0}
-    <div class="empty glass">
-      <div class="drop-orb" aria-hidden="true"></div>
-      <h2>Your shelf is empty</h2>
-      <p>Drop EPUB files anywhere on this window, or use <b>Add books</b>.</p>
-      <p class="small">Japanese books open in vertical text (縦書き) automatically.</p>
-    </div>
-  {:else}
-    <ul class="grid">
-      {#each books as book (book.id)}
-        <li>
-          <button type="button" class="book" onclick={() => read(book)} title={book.title}>
-            <span class="cover">
-              {#if book.cover && !brokenCovers[book.id]}
-                <img src={bookUrl(book.id, book.cover)} alt="" loading="lazy" onerror={() => (brokenCovers[book.id] = true)} />
-              {:else}
-                <span class="plain" class:vertical={book.vertical} lang={book.language}>{book.title}</span>
-              {/if}
-              <span class="shine" aria-hidden="true"></span>
+  {#if hero}
+    <div class="row">
+      <section class="card hero glass" aria-labelledby="hero-title">
+        <a class="hero-cover" href={readHref(hero)} aria-label={tr.s.resumeAria(hero.title)}>{@render cover(hero, "big")}</a>
+        <div class="hero-text">
+          <span class="eyebrow">{tr.s.continueReading}</span>
+          <h1 id="hero-title" lang={hero.language}>{hero.title}</h1>
+          {#if hero.author}<span class="author" lang={hero.language}>{hero.author}</span>{/if}
+          <span class="where">{whereLine(hero)}</span>
+          <div class="bar" role="progressbar" aria-label={tr.s.bookProgress} aria-valuenow={pct(hero)} aria-valuemin="0" aria-valuemax="100">
+            <span style:width="{pct(hero)}%"></span>
+          </div>
+          {#if devicesByBook.get(hero.id)?.length}
+            <div class="chips" aria-label={tr.s.furthestPosition}>
+              <span class="eyebrow">{tr.s.furthestPosition}</span>
+              {#each furthest(hero) as d, i (d.device)}
+                <span class="dev" class:top={i === 0}>
+                  <Icon name={d.mine ? "monitor" : "ereader"} size={14} />
+                  {d.device} · {Math.round(d.percentage * 100)}%
+                </span>
+              {/each}
+            </div>
+          {/if}
+          <div class="actions">
+            <a class="gel big" href={readHref(hero)}><Icon name="play" size={16} fill="currentColor" width={0} />{tr.s.resumeReading}</a>
+            <a class="gel toggle" href="/insights">{tr.s.bookInsights}</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="card also glass" aria-labelledby="also-title">
+        <h2 id="also-title" class="eyebrow">{tr.s.alsoReading}</h2>
+        {#each also as b (b.id)}
+          <a class="also-row" href={readHref(b)}>
+            {@render cover(b, "small")}
+            <span class="also-text">
+              <b lang={b.language}>{b.title}</b>
+              <small>{b.format === "epub" ? `${pct(b)}%` : tr.s.pageOf(b.chapter + 1, Math.max(1, b.pages))}</small>
             </span>
-            <span class="title" lang={book.language}>{book.title}</span>
-            <span class="author" lang={book.language}>{book.author || " "}</span>
-            <span class="progress" aria-label="{percent(book)}% read"><span style:width="{percent(book)}%"></span></span>
-          </button>
-        </li>
-      {/each}
-    </ul>
+            <Icon name="chevron" size={18} stroke="#2f6b94" />
+          </a>
+        {:else}
+          <p class="quiet">{tr.s.nothingElse}</p>
+        {/each}
+      </section>
+
+      <section class="card today glass" aria-labelledby="today-title">
+        <h2 id="today-title" class="eyebrow">{tr.s.today}</h2>
+        <svg class="ring" viewBox="0 0 120 120" role="img" aria-label={tr.s.todayAria(todayMin, goal)}>
+          <defs>
+            <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#1aa6e6" />
+              <stop offset="1" stop-color="#5fc22a" />
+            </linearGradient>
+          </defs>
+          <circle cx="60" cy="60" r="48" fill="none" stroke="#d3e7f3" stroke-width="12" />
+          <circle
+            cx="60"
+            cy="60"
+            r="48"
+            fill="none"
+            stroke="url(#ringGrad)"
+            stroke-width="12"
+            stroke-linecap="round"
+            transform="rotate(-90 60 60)"
+            stroke-dasharray="{Math.min(1, todayMin / goal) * 301.6} 302"
+          />
+          <circle cx="60" cy="60" r="38" fill="rgba(255,255,255,0.75)" />
+          <text x="60" y="62" text-anchor="middle" class="ring-num">{todayMin}</text>
+          <text x="60" y="80" text-anchor="middle" class="ring-of">{tr.s.ofGoal(goal)}</text>
+        </svg>
+        <span class="fact"><Icon name="flame" size={16} stroke="#c46f05" /><b>{tr.s.dayStreak(run.days)}</b></span>
+        <span class="fact"><Icon name="calendar" size={16} stroke="#0a6eb0" />{tr.s.minThisWeek(weekMin)}</span>
+        <a class="soft-link" href="/insights">{tr.s.openInsights}</a>
+      </section>
+    </div>
   {/if}
 
-  {#if logPath}
-    <p class="footnote">Every page you read is logged for Tidepool in <code>{logPath}</code></p>
+  {#if resurfaced.length}
+    <section class="card revisit glass" aria-labelledby="revisit-title">
+      <h2 id="revisit-title" class="eyebrow"><Icon name="highlighter" size={14} />{tr.s.revisit}</h2>
+      <div class="quotes">
+        {#each resurfaced as h (h.id)}
+          <figure>
+            <blockquote lang={h.bookLanguage}><mark class="hl-{h.color}">{h.quote}</mark></blockquote>
+            <figcaption>
+              <span lang={h.bookLanguage}>{h.bookTitle}</span>
+              <a href="{readHref({ id: h.bookId, format: h.bookFormat })}&note={h.id}">{tr.s.openInBook}</a>
+            </figcaption>
+          </figure>
+        {/each}
+      </div>
+    </section>
   {/if}
+
+  <section class="card shelves glass" aria-labelledby="shelves-title">
+    <div class="shelf-head">
+      <h2 id="shelves-title">{tr.s.shelves} <span class="count">{tr.s.bookCount(shelved.length)}</span></h2>
+      <div class="tabs" role="group" aria-label={tr.s.shelves}>
+        {#each shelves as s (s.id)}
+          <button type="button" class="tab" aria-pressed={shelf === s.id} onclick={() => (shelf = s.id)}>{s.label()}</button>
+        {/each}
+      </div>
+      <button type="button" class="gel green import" onclick={addBooks} disabled={busy}>
+        <Icon name="plus" size={16} />{busy ? tr.s.importing : tr.s.importBooks}
+      </button>
+    </div>
+
+    {#if loaded && books.length === 0}
+      <div class="empty">
+        <div class="drop-orb" aria-hidden="true"></div>
+        <h3>{tr.s.emptyTitle}</h3>
+        <p>{tr.s.emptyBody}</p>
+        <p class="small">{tr.s.emptyHint}</p>
+      </div>
+    {:else if loaded && shelved.length === 0}
+      <p class="quiet">{tr.s.nothingMatches}</p>
+    {:else}
+      <ul class="grid">
+        {#each shelved as b (b.id)}
+          {@const ahead = aheadDevice(b)}
+          <li
+            class="item"
+            oncontextmenu={(e) => {
+              e.preventDefault();
+              menuFor = b.id;
+            }}
+          >
+            <a class="book" href={readHref(b)} title={b.title}>
+              <span class="cover-wrap">
+                {@render cover(b, "")}
+                <span class="badges">
+                  {#if b.format === "comic"}<span class="badge ocr">{tr.s.formatOcr}</span>{/if}
+                  {#if b.format === "pdf"}<span class="badge ocr">{tr.s.formatPdf} · {tr.s.formatOcr}</span>{/if}
+                  {#if ahead}<span class="badge dev"><Icon name="ereader" size={11} />{shortDevice(ahead.device)} · {Math.round(ahead.percentage * 100)}%</span>{/if}
+                </span>
+                {#if primaryLanguage(b.language) === "en"}<span class="badge en">EN</span>{/if}
+              </span>
+              <span class="title" lang={b.language}>{b.title}</span>
+              <span class="author" lang={b.language}>{b.author || " "}</span>
+              {#if b.finishedAt}
+                <span class="done"><Icon name="check" size={14} stroke="#2a8c10" />{tr.s.finished}</span>
+              {:else}
+                <span class="prog"><span class="track"><span style:width="{pct(b)}%"></span></span><b>{pct(b)}%</b></span>
+              {/if}
+            </a>
+            <button type="button" class="more" aria-label="{b.title}: …" aria-expanded={menuFor === b.id} onclick={() => (menuFor = menuFor === b.id ? null : b.id)}>⋯</button>
+            {#if menuFor === b.id}
+              <button type="button" class="scrim" aria-label={tr.s.close} onclick={() => (menuFor = null)}></button>
+              <div class="menu glass" role="menu">
+                <button type="button" role="menuitem" onclick={() => toggleFinished(b)}>{b.finishedAt ? tr.s.markUnfinished : tr.s.markFinished}</button>
+                <button type="button" role="menuitem" class="danger" onclick={() => remove(b)}>{tr.s.removeBook}</button>
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
 
   {#if dragging}
-    <div class="dropzone" aria-hidden="true"><div class="glass">Drop to add to your library</div></div>
+    <div class="dropzone" aria-hidden="true"><div class="glass">{tr.s.dropHere}</div></div>
   {/if}
-</div>
+</Page>
 
 <style>
-  .library {
-    height: 100%;
-    overflow: auto;
-    padding: 22px 28px 28px;
+  .row {
     display: flex;
-    flex-direction: column;
-    gap: 18px;
-  }
-  .head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     flex-wrap: wrap;
-    gap: 12px;
-    padding: 14px 18px 14px 22px;
+    gap: 16px;
   }
-  .heading {
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
+  .card {
+    padding: 18px 20px;
   }
-  h1 {
+  .quiet {
     margin: 0;
-    font-family: var(--round);
-    font-size: 26px;
-    font-weight: 800;
-    color: #063f6b;
-  }
-  .count {
     color: var(--ink-soft);
-    font-weight: 600;
-  }
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
   }
   .errors {
     padding: 12px 18px;
@@ -195,18 +417,479 @@
   .errors p {
     margin: 0 0 6px;
   }
+  .cover {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    border-radius: 4px 9px 9px 4px;
+    aspect-ratio: 5 / 7;
+    background: linear-gradient(165deg, #fff7e6, #f4d49c 60%, #e9b871);
+    box-shadow: 0 10px 18px rgba(3, 45, 85, 0.28);
+  }
+  .cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .cover .sheen {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, rgba(0, 0, 0, 0.2) 0%, transparent 7%),
+      linear-gradient(118deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0.14) 36%, transparent 37%);
+    pointer-events: none;
+  }
+  .plain {
+    position: absolute;
+    top: 10%;
+    right: 12%;
+    bottom: 10%;
+    left: 12%;
+    font-family: var(--serif-ja);
+    font-weight: 700;
+    font-size: 16px;
+    color: #2a1a0b;
+    overflow: hidden;
+  }
+  .plain.vertical {
+    writing-mode: vertical-rl;
+    letter-spacing: 0.1em;
+  }
+  .cover.big {
+    width: 148px;
+    border-radius: 4px 10px 10px 4px;
+    box-shadow: 0 14px 26px rgba(3, 45, 85, 0.3);
+    -webkit-box-reflect: below 3px linear-gradient(transparent 70%, rgba(255, 255, 255, 0.34));
+  }
+  .cover.small {
+    flex: none;
+    width: 40px;
+  }
+  .hero {
+    flex: 2 1 470px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 24px;
+    padding: 22px 24px 20px;
+  }
+  .hero-cover {
+    margin-bottom: 50px;
+    transition: transform 0.25s ease;
+  }
+  .hero-cover:hover {
+    transform: translateY(-4px);
+  }
+  .hero-text {
+    flex: 1 1 250px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .hero h1 {
+    margin: 0;
+    font-family: var(--serif-ja);
+    font-size: 34px;
+    line-height: 1.2;
+    font-weight: 700;
+  }
+  .author,
+  .where {
+    color: #31506a;
+  }
+  .bar {
+    position: relative;
+    height: 16px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: linear-gradient(180deg, #dfe8ef, #f7fbfd);
+    border: 1px solid #9db7ca;
+  }
+  .bar span {
+    position: relative;
+    display: block;
+    height: 100%;
+    overflow: hidden;
+    background: linear-gradient(180deg, #c9f7a6 0%, #6fd544 46%, #36b21f 54%, #63d43f 100%);
+  }
+  .bar span::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 40%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.7), transparent);
+    animation: shimmer 2.8s ease-in-out infinite;
+  }
+  @keyframes shimmer {
+    from {
+      transform: translateX(-130%);
+    }
+    to {
+      transform: translateX(330%);
+    }
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .dev {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.75);
+    border: 1px solid #b4d8ee;
+  }
+  .dev.top {
+    color: #183f0a;
+    background: linear-gradient(180deg, #f7fff0, #ddf6c8);
+    border-color: #8fcf6a;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 4px;
+  }
+  .actions .gel {
+    height: 46px;
+    text-decoration: none;
+  }
+  .gel.big {
+    font-size: 15px;
+    padding: 0 22px;
+  }
+  .also {
+    flex: 1 1 270px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .also h2,
+  .today h2,
+  .revisit h2 {
+    margin: 0 0 4px;
+  }
+  .also-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 64px;
+    padding: 4px 8px;
+    border-radius: 12px;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .also-row:hover {
+    background: rgba(255, 255, 255, 0.6);
+  }
+  .also-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .also-text b {
+    font-size: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .also-text small {
+    font-size: 12px;
+    color: #31506a;
+  }
+  .today {
+    flex: 1 1 210px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .today h2 {
+    align-self: flex-start;
+  }
+  .ring {
+    width: 132px;
+    height: 132px;
+  }
+  .ring-num {
+    font-family: var(--round);
+    font-weight: 800;
+    font-size: 34px;
+    fill: var(--ink);
+  }
+  .ring-of {
+    font-size: 11.5px;
+    fill: #31506a;
+  }
+  .fact {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .soft-link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 44px;
+    margin-top: 4px;
+    border-radius: 12px;
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--ink);
+    text-decoration: none;
+    background: rgba(255, 255, 255, 0.6);
+    border: 1px solid #b9dcef;
+  }
+  .revisit h2 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .quotes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  figure {
+    flex: 1 1 300px;
+    margin: 0;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.95);
+  }
+  blockquote {
+    margin: 0 0 8px;
+    font-family: var(--serif-ja);
+    font-size: 16px;
+    line-height: 1.7;
+  }
+  figcaption {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+    color: #31506a;
+  }
+  figcaption a {
+    color: #0a5f9e;
+    font-weight: 600;
+  }
+  .shelves {
+    padding: 20px 22px 26px;
+  }
+  .shelf-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 16px;
+    margin-bottom: 18px;
+  }
+  .shelf-head h2 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 700;
+  }
+  .count {
+    font-size: 13px;
+    font-weight: 600;
+    color: #31506a;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .tab {
+    height: 40px;
+    padding: 0 14px;
+    border-radius: 999px;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    background: rgba(255, 255, 255, 0.55);
+    border: 1px solid #b9dcef;
+  }
+  .tab[aria-pressed="true"] {
+    background: linear-gradient(180deg, #f2fbff 0%, #c9ecfd 48%, #94d7f7 52%, #bfe9fc 100%);
+    border-color: #4ea7d8;
+    box-shadow: 0 2px 6px rgba(0, 90, 150, 0.2);
+  }
+  .import {
+    margin-left: auto;
+  }
+  .grid {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(128px, 100%), 1fr));
+    gap: 24px 18px;
+  }
+  .item {
+    position: relative;
+  }
+  .book {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: var(--ink);
+    text-decoration: none;
+    transition: transform 0.25s ease;
+  }
+  .book:hover {
+    transform: translateY(-4px);
+  }
+  .cover-wrap {
+    position: relative;
+    display: block;
+    margin-bottom: 6px;
+  }
+  .badges {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    right: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #0b2a45;
+    background: rgba(255, 255, 255, 0.9);
+    border: 1px solid #b4d8ee;
+  }
+  .badge.ocr {
+    background: linear-gradient(180deg, #ffffff, #cdeefd);
+    border-color: #4ea7d8;
+  }
+  .badge.en {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+  }
+  .title {
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.3;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .book .author {
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .prog {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .track {
+    flex: 1;
+    height: 6px;
+    border-radius: 999px;
+    background: #d3e4ee;
+    overflow: hidden;
+  }
+  .track span {
+    display: block;
+    height: 100%;
+    background: linear-gradient(180deg, #b6f08c, #3fb51f);
+  }
+  .prog b {
+    font-size: 12px;
+    color: #1d4a2a;
+  }
+  .done {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #2a8c10;
+  }
+  .more {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    background: rgba(255, 255, 255, 0.85);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+  .item:hover .more,
+  .more:focus-visible,
+  .more[aria-expanded="true"] {
+    opacity: 1;
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    border: 0;
+    background: transparent;
+    cursor: default;
+  }
+  .menu {
+    position: absolute;
+    z-index: 31;
+    top: 38px;
+    right: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 6px;
+    min-width: 200px;
+  }
+  .menu button {
+    text-align: left;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    cursor: pointer;
+  }
+  .menu button:hover {
+    background: rgba(10, 120, 200, 0.1);
+  }
+  .menu .danger {
+    color: #9c2a14;
+  }
   .empty {
-    align-self: center;
-    margin-top: 6vh;
     max-width: 520px;
-    padding: 36px 40px;
+    margin: 10px auto;
     text-align: center;
   }
-  .empty h2 {
+  .empty h3 {
     margin: 12px 0 6px;
     font-family: var(--round);
     font-size: 22px;
-    color: #063f6b;
   }
   .empty p {
     margin: 4px 0;
@@ -223,109 +906,10 @@
     background: radial-gradient(circle at 35% 28%, #ffffff 0 12%, #c9f39b 30%, #5fb52e 72%, #2f8a1c);
     box-shadow: 0 8px 22px rgba(47, 138, 28, 0.35), inset 0 -4px 8px rgba(0, 60, 0, 0.25);
   }
-  .grid {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 22px 20px;
-  }
-  .book {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 10px 10px 12px;
-    border-radius: 16px;
-    border: 1px solid rgba(255, 255, 255, 0.9);
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.45));
-    box-shadow: 0 10px 26px rgba(3, 58, 104, 0.14), inset 0 1px 0 #ffffff;
-    backdrop-filter: blur(14px) saturate(1.4);
-    cursor: pointer;
-    text-align: left;
-    transition: transform 0.25s ease;
-  }
-  .book:hover {
-    transform: translateY(-4px);
-  }
-  .cover {
-    position: relative;
-    display: block;
-    aspect-ratio: 2 / 3;
-    border-radius: 8px;
-    overflow: hidden;
-    background: linear-gradient(160deg, #fdf6e6, #e9d8b4);
-    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.22);
-  }
-  .cover img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-  .plain {
-    position: absolute;
-    inset: 12% 12%;
-    font-family: var(--serif-ja);
-    font-weight: 700;
-    font-size: 17px;
-    color: #2a1a0b;
-    overflow: hidden;
-  }
-  .plain.vertical {
-    writing-mode: vertical-rl;
-    letter-spacing: 0.12em;
-  }
-  .shine {
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(115deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0) 38%);
-    pointer-events: none;
-  }
-  .title {
-    margin-top: 4px;
-    font-weight: 700;
-    font-size: 13px;
-    line-height: 1.3;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .author {
-    font-size: 12px;
-    color: var(--ink-soft);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .progress {
-    height: 6px;
-    border-radius: 999px;
-    background: rgba(11, 42, 69, 0.12);
-    overflow: hidden;
-  }
-  .progress span {
-    display: block;
-    height: 100%;
-    background: var(--gel-blue);
-    border-right: 1px solid #2f8fc6;
-  }
-  .footnote {
-    margin: auto 0 0;
-    font-size: 12px;
-    color: var(--ink-soft);
-  }
-  .footnote code {
-    font-family: "Cascadia Mono", Consolas, monospace;
-    font-size: 11px;
-  }
   .dropzone {
     position: fixed;
     inset: 0;
-    z-index: 20;
+    z-index: 40;
     display: grid;
     place-items: center;
     background: rgba(10, 120, 200, 0.18);

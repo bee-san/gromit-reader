@@ -6,8 +6,17 @@
   import TitleBar from "$lib/TitleBar.svelte";
   import { api } from "$lib/api";
   import { ui } from "$lib/ui.svelte";
+  import { i18n } from "$lib/i18n.svelte";
+  import { loadSettings } from "$lib/settings.svelte";
+  import { refreshHachidori } from "$lib/status.svelte";
 
   let { children } = $props();
+  let ready = $state(false);
+
+  // The interface language decides the page's language too (for fonts and screen readers).
+  $effect(() => {
+    document.documentElement.lang = i18n.lang;
+  });
 
   /**
    * Hachidori's link buttons, in overlay mode, ask the host page to open their
@@ -42,8 +51,12 @@
   onMount(() => {
     // Start Hachidori's engine once this page is up: by then WebView2 has
     // loaded the extension, so its page can open.
+    loadSettings().finally(() => (ready = true));
     const timer = setTimeout(() => {
-      api.hachidoriStart().catch((e) => console.error("Hachidori engine:", e));
+      api
+        .hachidoriStart()
+        .catch((e) => console.error("Hachidori engine:", e))
+        .finally(refreshHachidori);
     }, 800);
     window.addEventListener("hachidori-open-external", onOpenExternal);
     return () => {
@@ -58,7 +71,7 @@
   {#if !ui.focus}
     <TitleBar />
   {/if}
-  <main>{@render children()}</main>
+  <main>{#if ready}{@render children()}{/if}</main>
 </div>
 
 <style>

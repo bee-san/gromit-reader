@@ -374,6 +374,64 @@ fn read_full(reader: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(filled)
 }
 
+/// A picture in the book and the spine item that first shows it.
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BookImage {
+    pub path: String,
+    pub chapter: usize,
+}
+
+/// Attribute values that point at pictures (src, href, xlink:href) in a page's markup.
+fn picture_refs(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for attr in ["src=", "href="] {
+        let mut rest = text;
+        while let Some(at) = rest.find(attr) {
+            rest = &rest[at + attr.len()..];
+            let Some(quote) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else { continue };
+            let body = &rest[1..];
+            let Some(end) = body.find(quote) else { break };
+            let value = &body[..end];
+            let lower = value.to_ascii_lowercase();
+            if [".jpg", ".jpeg", ".png", ".webp", ".avif"].iter().any(|e| lower.split(['#', '?']).next().unwrap_or("").ends_with(e)) {
+                out.push(value.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// The book's pictures in reading order, each with the spine item that first
+/// shows it: VN mode's backgrounds, which follow the story without spoiling it.
+/// Small files (gaiji, ornaments) and the back matter's pictures (adverts,
+/// colophon) are left out.
+pub fn images(path: &Path) -> Result<Vec<BookImage>> {
+    let info = parse(path)?;
+    let mut archive = open(path)?;
+    let mut sizes = HashMap::new();
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i)?;
+        if let Ok(name) = entry.name() {
+            sizes.insert(name.into_owned(), entry.size());
+        }
+    }
+    let back_matter = if info.spine.len() > 6 { info.spine.len() - (info.spine.len() * 15).div_ceil(100) } else { info.spine.len() };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (chapter, href) in info.spine.iter().enumerate().take(back_matter) {
+        let Ok(text) = read_text(&mut archive, href) else { continue };
+        let dir = href.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        for r in picture_refs(&text) {
+            let resolved = resolve(dir, &r);
+            if sizes.get(&resolved).copied().unwrap_or(0) >= 40_000 && seen.insert(resolved.clone()) {
+                out.push(BookImage { path: resolved, chapter });
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn mime_for(name: &str) -> &'static str {
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
@@ -394,6 +452,10 @@ pub fn mime_for(name: &str) -> &'static str {
         "mp3" => "audio/mpeg",
         "m4a" | "mp4" => "audio/mp4",
         "ogg" | "opus" => "audio/ogg",
+        "flac" => "audio/flac",
+        "wav" => "audio/wav",
+        "aac" => "audio/aac",
+        "bmp" => "image/bmp",
         _ => "application/octet-stream",
     }
 }
@@ -426,6 +488,13 @@ mod tests {
             "spine": info.spine, "spineSizes": info.spine_sizes, "toc": info.toc, "charsPerHour": null
         });
         println!("BOOK_JSON {opened}");
+    }
+
+    #[test]
+    fn finds_picture_references() {
+        let page = r#"<p><img src="../images/p1.jpg" alt=""/></p><svg><image xlink:href="../images/p2.jpeg"/></svg>
+            <a href="ch2.xhtml">next</a><img src='gaiji.png?x'/>"#;
+        assert_eq!(picture_refs(page), ["../images/p1.jpg", "gaiji.png?x", "../images/p2.jpeg"]);
     }
 
     #[test]

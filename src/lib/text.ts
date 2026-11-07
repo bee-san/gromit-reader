@@ -11,3 +11,8 @@ export function countChars(text: string): number {
   for (const _ of text.replace(NOT_COUNTED, "")) n++;
   return n;
 }
+
+/** Words, for languages written with spaces: runs of letters or digits. */
+export function countWords(text: string): number {
+  return text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.filter((w) => /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{N}]/u.test(w)).length ?? 0;
+}

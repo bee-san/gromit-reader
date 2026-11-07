@@ -1,11 +1,45 @@
 import { api } from "./api";
+import { i18n, type Lang } from "./i18n.svelte";
 
 /** Every setting, with its default. Values are stored as JSON in library.sqlite. */
 const DEFAULTS = {
+  "ui.lang": "en" as Lang,
   "reader.fontSize": 22,
   "reader.furigana": true,
   /** Link Gromit's Hachidori to the one in your browser, through Hachidori Relay. */
   "hachidori.link": true,
+  "anki.url": "http://127.0.0.1:8765",
+  /** Where "Attach page to card" puts the picture (Lapis calls it Picture). */
+  "anki.pictureField": "Picture",
+  /** OCR scanned PDFs (no text layer) in the background when they're added. */
+  "ocr.pdfOnImport": true,
+  "claude.line": true,
+  "claude.scene": true,
+  /** Empty: Claude Code's default model. */
+  "claude.model": "",
+  "insights.dailyGoalMin": 60,
+  "sync.server": "",
+  "sync.user": "",
+  /** Set by the backend when signed in: the MD5 of the password. */
+  "sync.key": "",
+  /** How the sync server knows a book: "filename" (Matcha's default) or "binary" (KOReader's partial MD5). */
+  "sync.matching": "filename" as "filename" | "binary",
+  "sync.positions": true,
+  "sync.insights": true,
+  /** Unix ms of the last successful "Sync now". */
+  "sync.lastAt": 0,
+  /** VN mode's background: pictures from the book, a folder of photos, or one photo (the cover) per book. */
+  "vn.background": "perbook" as "book" | "folder" | "perbook",
+  "vn.linesPerScene": 10,
+  "vn.photoFolder": "",
+  "vn.musicFolder": "",
+  /** Auto-advance, in characters per minute. */
+  "vn.speed": 450,
+  "vn.countInInsights": true,
+  /** Put the book title in the window name, for Tidepool's window rules. */
+  "tidepool.windowTitle": true,
+  /** Record every page read in reading-log.sqlite. */
+  "tidepool.log": true,
 };
 
 export type Settings = typeof DEFAULTS;
@@ -25,12 +59,20 @@ export function loadSettings(): Promise<void> {
         // A value of the wrong type (from an older version, say) keeps the default.
         if (typeof value === typeof DEFAULTS[key]) (settings as Record<SettingKey, unknown>)[key] = value;
       }
+      i18n.lang = settings["ui.lang"] === "ja" ? "ja" : "en";
     })
     .catch((e) => console.error("settings:", e));
   return loading;
 }
 
+/** Reads the saved settings again (after the backend changed some, such as signing in to sync). */
+export function reloadSettings(): Promise<void> {
+  loading = null;
+  return loadSettings();
+}
+
 export function setSetting<K extends SettingKey>(key: K, value: Settings[K]): Promise<void> {
   settings[key] = value;
+  if (key === "ui.lang") i18n.lang = value as Lang;
   return api.setSetting(key, value).catch((e) => console.error(`saving ${key}:`, e));
 }

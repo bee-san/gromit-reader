@@ -3,10 +3,26 @@
   import { goto } from "$app/navigation";
   import { page as route } from "$app/state";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { api, type Note, type OpenedBook, type TocEntry } from "$lib/api";
+  import {
+    api,
+    HIGHLIGHT_COLORS,
+    type ExplainRequest,
+    type HighlightColor,
+    type Note,
+    type OpenedBook,
+    type RemoteProgress,
+    type TocEntry,
+  } from "$lib/api";
+  import { primaryLanguage } from "$lib/books";
+  import { ago, i18n } from "$lib/i18n.svelte";
+  import { syncConfigured } from "$lib/status.svelte";
+  import { toXPointer, fromXPointer, xpointerChapter } from "$lib/reader/xpointer";
+  import SelectionBar from "$lib/reader/SelectionBar.svelte";
+  import ExplainCard, { type ExplainState } from "$lib/reader/ExplainCard.svelte";
+  import Icon from "$lib/Icon.svelte";
   import { loadChapter } from "$lib/chapter";
   import { roughly } from "$lib/format";
-  import { countChars } from "$lib/text";
+  import { countChars, countWords } from "$lib/text";
   import { ui, setDocumentTitle } from "$lib/ui.svelte";
   import { settings, setSetting, loadSettings } from "$lib/settings.svelte";
   import { Paginator, type Anchor } from "$lib/reader/paginator";
@@ -22,7 +38,7 @@
   const FONT_MAX = 40;
 
   /** Where to open a chapter: its start, its end, a saved place, or a fraction of its text. */
-  type Where = "start" | "end" | { anchor: Anchor } | { fraction: number };
+  type Where = "start" | "end" | { anchor: Anchor } | { fraction: number } | { xpointer: string; percentage: number };
 
   let opened = $state<OpenedBook | null>(null);
   let chapter = $state(0);
@@ -129,6 +145,13 @@
     pageOnScreen = true;
     session.touch();
     savePosition();
+    picked = null;
+    editing = null;
+    // The last page of the last chapter: the book is finished.
+    if (opened && !opened.book.finishedAt && chapter === opened.spine.length - 1 && page === pages - 1) {
+      opened.book.finishedAt = Date.now();
+      api.setFinished(opened.book.id, true).catch((e) => console.error("finished:", e));
+    }
   }
 
   /** Records the page that is on screen in the reading log (for Tidepool). */
@@ -145,6 +168,8 @@
         page,
         pagesInChapter: pages,
         chars,
+        words: countWords(pageText),
+        mode: "reader",
         text: pageText,
         startedAt: shownAt,
         endedAt,
@@ -199,7 +224,14 @@
       if (at === "start") page = 0;
       else if (at === "end") page = pages - 1;
       else if ("anchor" in at) page = pager.pageOf(at.anchor);
-      else page = pager.pageOf({ chars: Math.round(at.fraction * chapterTotal), fraction: at.fraction });
+      else if ("xpointer" in at) {
+        // Another device's place: its exact point when the path fits this book, else its percentage.
+        const hit = fromXPointer(content, at.xpointer);
+        const place = placeInBook(opened.spineSizes, at.percentage);
+        page = hit
+          ? pager.pageOf({ chars: pager.index?.offsetOf(hit.node, hit.offset) ?? 0 })
+          : pager.pageOf({ chars: Math.round((place.chapter === index ? place.fraction : 0) * chapterTotal) });
+      } else page = pager.pageOf({ chars: Math.round(at.fraction * chapterTotal), fraction: at.fraction });
       pager.show(page);
       shown();
     } catch (e) {
@@ -345,6 +377,7 @@
 
   function jumpToNote(note: Note) {
     jump(note.chapter, { anchor: { chars: note.chapterChar, before: note.beforeChar } });
+    notesOpen = false;
   }
 
   function excerpt(text: string): string {
@@ -422,14 +455,231 @@
     else if (e.deltaY < 0 || e.deltaX < 0) prev();
   }
 
-  /** Links inside the book (a table of contents, notes) jump to that chapter. */
+  /** Links inside the book (a table of contents, notes) jump to that chapter; a click on a highlight edits it. */
   function onContentClick(e: MouseEvent) {
     const link = (e.target as Element | null)?.closest?.("[data-book-href]");
-    if (!link || !opened) return;
-    const index = opened.spine.indexOf(link.getAttribute("data-book-href") ?? "");
-    if (index >= 0) {
-      e.preventDefault();
-      openChapter(index, "start");
+    if (link && opened) {
+      const index = opened.spine.indexOf(link.getAttribute("data-book-href") ?? "");
+      if (index >= 0) {
+        e.preventDefault();
+        openChapter(index, "start");
+        return;
+      }
+    }
+    if (!window.getSelection()?.isCollapsed) return;
+    const hit = highlightAt(e.clientX, e.clientY);
+    editing = hit ? { note: hit, rect: DOMRect.fromRect({ x: e.clientX, y: e.clientY, width: 0, height: 0 }) } : null;
+  }
+
+  // ---- Highlights ------------------------------------------------------------
+
+  type Picked = { rect: DOMRect; start: number; end: number; quote: string };
+  /** The text selected in the book, while the selection bar shows. */
+  let picked = $state<Picked | null>(null);
+  /** The highlight clicked on, while its bar shows. */
+  let editing = $state<{ note: Note; rect: DOMRect } | null>(null);
+  let noteSeed = $state("");
+
+  /** Draws this chapter's highlights with the CSS Custom Highlight API, which leaves the DOM (and Hachidori's scanning) alone. */
+  function paintHighlights() {
+    if (!pager?.index || typeof CSS === "undefined" || !("highlights" in CSS)) return;
+    const index = pager.index;
+    for (const color of HIGHLIGHT_COLORS) {
+      const ranges: Range[] = [];
+      for (const n of notes) {
+        if (n.kind !== "highlight" || n.color !== color || n.chapter !== chapter || n.endChar == null) continue;
+        const a = index.pointAt(n.chapterChar);
+        const b = index.pointAt(n.endChar);
+        if (!a || !b) continue;
+        const r = document.createRange();
+        try {
+          r.setStart(a.node, a.offset);
+          r.setEnd(b.node, b.offset);
+          ranges.push(r);
+        } catch {
+          // A range that no longer fits the chapter is skipped.
+        }
+      }
+      CSS.highlights.set(`hl-${color}`, new Highlight(...ranges));
+    }
+  }
+
+  $effect(() => {
+    void notes;
+    void chapterTotal;
+    paintHighlights();
+  });
+
+  function readSelection() {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !content || !pager?.index) {
+      picked = null;
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!content.contains(range.commonAncestorContainer)) {
+      picked = null;
+      return;
+    }
+    const start = pager.index.offsetOf(range.startContainer, range.startOffset);
+    const end = pager.index.offsetOf(range.endContainer, range.endOffset);
+    const quote = pager.index.slice(start, end).trim();
+    if (!quote || end <= start) {
+      picked = null;
+      return;
+    }
+    picked = { rect: range.getBoundingClientRect(), start, end, quote };
+    editing = null;
+  }
+
+  function onSelectionDone() {
+    setTimeout(readSelection, 0);
+  }
+
+  function onSelectionChange() {
+    if (window.getSelection()?.isCollapsed) picked = null;
+  }
+
+  /** The highlight under a point on screen. */
+  function highlightAt(x: number, y: number): Note | null {
+    const caret = document.caretRangeFromPoint(x, y);
+    if (!caret || !pager?.index || !content?.contains(caret.startContainer)) return null;
+    const at = pager.index.offsetOf(caret.startContainer, caret.startOffset);
+    return (
+      notes.find((n) => n.kind === "highlight" && n.chapter === chapter && n.endChar != null && at >= n.chapterChar && at < n.endChar) ?? null
+    );
+  }
+
+  async function addHighlight(color: HighlightColor) {
+    if (!opened || !picked) return;
+    const p = picked;
+    picked = null;
+    window.getSelection()?.removeAllRanges();
+    try {
+      const note = await api.addNote({
+        bookId: opened.book.id,
+        kind: "highlight",
+        chapter,
+        chapterChar: p.start,
+        endChar: p.end,
+        beforeChar: false,
+        progress: bookProgress(opened.spineSizes, chapter, chapterTotal ? p.start / chapterTotal : 0),
+        excerpt: excerpt(pageText),
+        text: "",
+        quote: p.quote,
+        color,
+      });
+      notes = sortNotes([...notes, note]);
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
+  async function recolorHighlight(color: HighlightColor) {
+    if (!editing) return;
+    const n = editing.note;
+    editing = null;
+    try {
+      const updated = await api.recolorNote(n.id, color);
+      notes = notes.map((x) => (x.id === n.id ? updated : x));
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
+  function noteFromSelection() {
+    if (!picked) return;
+    noteSeed = `「${picked.quote}」\n`;
+    picked = null;
+    window.getSelection()?.removeAllRanges();
+    notesOpen = true;
+    drawerOpen = false;
+  }
+
+  function copySelection() {
+    if (picked) navigator.clipboard.writeText(picked.quote).catch(() => {});
+    picked = null;
+  }
+
+  // ---- Explanations (Claude Code) ------------------------------------------
+
+  let explaining = $state<ExplainState | null>(null);
+  let explainRequest: ExplainRequest | null = null;
+
+  async function runExplain(request: ExplainRequest) {
+    explainRequest = request;
+    const base = { kind: request.kind, line: request.line ?? "" };
+    explaining = { ...base, phase: "loading" };
+    try {
+      const { text } = await api.explain(request);
+      if (explainRequest === request) explaining = { ...base, phase: "done", text };
+    } catch (e) {
+      if (explainRequest === request) explaining = { ...base, phase: "error", error: String(e) };
+    }
+  }
+
+  function explainLine(line: string, start: number) {
+    if (!opened || !pager?.index) return;
+    runExplain({
+      kind: "line",
+      line,
+      context: pager.index.slice(Math.max(0, start - 1500), start),
+      title: opened.book.title,
+      language: primaryLanguage(opened.book.language),
+      answerIn: i18n.lang,
+    });
+  }
+
+  function explainScene() {
+    if (!opened || !pager?.index) return;
+    runExplain({
+      kind: "scene",
+      context: pager.index.slice(0, pageEnd),
+      title: opened.book.title,
+      language: primaryLanguage(opened.book.language),
+      answerIn: i18n.lang,
+    });
+  }
+
+  // ---- Matcha sync -----------------------------------------------------------
+
+  /** Another device's place in this book, when it differs from here. */
+  let remote = $state<RemoteProgress | null>(null);
+  let pushed = "";
+
+  function currentXPointer(): string | null {
+    if (!pager?.index || !content) return null;
+    const p = pager.index.pointAt(anchor.chars);
+    return p ? toXPointer(content, chapter, p.node, p.offset) : null;
+  }
+
+  function pushPosition() {
+    if (!opened || !syncConfigured() || !settings["sync.positions"]) return;
+    const xp = currentXPointer();
+    if (!xp || xp === pushed) return;
+    pushed = xp;
+    api.syncPush(opened.book.id, xp, progress).catch((e) => console.warn("sync push:", e));
+  }
+
+  async function pullPosition() {
+    if (!opened || !syncConfigured() || !settings["sync.positions"]) return;
+    try {
+      const r = await api.syncPull(opened.book.id);
+      if (r && Math.abs(r.percentage - progress) > 0.005 && !disposed) remote = r;
+    } catch (e) {
+      console.warn("sync pull:", e);
+    }
+  }
+
+  async function goToRemote() {
+    if (!opened || !remote) return;
+    const r = remote;
+    remote = null;
+    const target = xpointerChapter(r.progress);
+    if (target !== null && target >= 0 && target < opened.spine.length) {
+      await openChapter(target, { xpointer: r.progress, percentage: r.percentage });
+    } else {
+      seek(r.percentage);
     }
   }
 
@@ -449,6 +699,10 @@
     let frame = 0;
     const touch = () => session.touch();
     content?.addEventListener("click", onContentClick);
+    content?.addEventListener("mouseup", onSelectionDone);
+    content?.addEventListener("keyup", onSelectionDone);
+    document.addEventListener("selectionchange", onSelectionChange);
+    let pushTimer: ReturnType<typeof setInterval> | undefined;
     window.addEventListener("hachidori-popup-shown", onPopupShown);
     window.addEventListener("hachidori-popup-hidden", onPopupHidden);
     window.addEventListener("pointermove", touch, { passive: true });
@@ -467,7 +721,13 @@
         opened = book;
         vertical = opened.book.vertical;
         setDocumentTitle(opened.book.title);
-        api.listNotes(id).then((n) => (notes = sortNotes(n))).catch((e) => console.error("notes:", e));
+        const notesLoaded = api
+          .listNotes(id)
+          .then((n) => (notes = sortNotes(n)))
+          .catch((e) => {
+            console.error("notes:", e);
+            return [] as Note[];
+          });
         api.hachidoriInfo().then((h) => (hachidori = h.supported && h.prepared)).catch(() => {});
         await tick();
         if (flow && content) pager = new Paginator(flow, content);
@@ -481,6 +741,14 @@
         );
         if (disposed) return;
         session.start();
+        // Opened from a highlight or note elsewhere (?note=<id>): go to it.
+        const noteId = Number(route.url.searchParams.get("note"));
+        if (noteId) {
+          const target = (await notesLoaded).find((n) => n.id === noteId);
+          if (target) jumpToNote(target);
+        }
+        pullPosition();
+        pushTimer = setInterval(pushPosition, 120_000);
         observer = new ResizeObserver(() => {
           cancelAnimationFrame(frame);
           frame = requestAnimationFrame(() => relayout());
@@ -507,6 +775,12 @@
       stopCloseListener?.();
       session.stop();
       content?.removeEventListener("click", onContentClick);
+      content?.removeEventListener("mouseup", onSelectionDone);
+      content?.removeEventListener("keyup", onSelectionDone);
+      document.removeEventListener("selectionchange", onSelectionChange);
+      clearInterval(pushTimer);
+      pushPosition();
+      if (typeof CSS !== "undefined" && "highlights" in CSS) for (const c of HIGHLIGHT_COLORS) CSS.highlights.delete(`hl-${c}`);
       window.removeEventListener("hachidori-popup-shown", onPopupShown);
       window.removeEventListener("hachidori-popup-hidden", onPopupHidden);
       window.removeEventListener("pointermove", touch);
@@ -555,12 +829,22 @@
       </div>
       <div class="tools">
         {@render displayControls(false)}
+        {#if settings["claude.scene"]}
+          <button type="button" class="gel toggle icon-only" aria-pressed={explaining?.kind === "scene"} onclick={explainScene} title="The scene so far (Claude)" aria-label="The scene so far (Claude)">
+            <Icon name="sparkles" size={18} />
+          </button>
+        {/if}
         <button type="button" class="gel toggle" aria-pressed={notesOpen} onclick={toggleNotes}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h10.5a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6zM6 3.5v17M9.5 8h5.5M9.5 11.5h5.5" /></svg>Notes
         </button>
         <button type="button" class="gel" onclick={enterFocus} title="Full screen (F11)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>Full screen
         </button>
+        {#if opened}
+          <a class="gel green vn-link" href="/vn?id={encodeURIComponent(opened.book.id)}" title="Read one sentence at a time, over pictures and music">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H10l-6 4z" /></svg>VN mode
+          </a>
+        {/if}
       </div>
     </div>
   {/if}
@@ -655,17 +939,72 @@
     </ReaderPanel>
   {/if}
 
+  {#if remote}
+    <div class="remote glass" role="status">
+      <Icon name="ereader" size={18} />
+      <span><b>{remote.device || "Another device"}</b> · {Math.round(remote.percentage * 100)}% · {ago(remote.timestamp * 1000)}</span>
+      <button type="button" class="gel small" onclick={goToRemote}>Go there</button>
+      <button type="button" class="gel silver small" onclick={() => (remote = null)}>Stay here</button>
+    </div>
+  {/if}
+
+  {#if picked}
+    <SelectionBar
+      rect={picked.rect}
+      explain={settings["claude.line"]}
+      oncolor={addHighlight}
+      onnote={noteFromSelection}
+      onexplain={() => {
+        if (picked) explainLine(picked.quote, picked.start);
+        picked = null;
+      }}
+      oncopy={copySelection}
+    />
+  {:else if editing}
+    <SelectionBar
+      rect={editing.rect}
+      current={editing.note.color || null}
+      explain={settings["claude.line"]}
+      oncolor={recolorHighlight}
+      onexplain={() => {
+        if (editing) explainLine(editing.note.quote, editing.note.chapterChar);
+        editing = null;
+      }}
+      ondelete={() => {
+        if (editing) deleteNote(editing.note);
+        editing = null;
+      }}
+    />
+  {/if}
+
+  {#if explaining && opened}
+    <ExplainCard
+      state={explaining}
+      {lang}
+      onscene={settings["claude.scene"] ? explainScene : undefined}
+      onretry={() => explainRequest && runExplain(explainRequest)}
+      onclose={() => {
+        explaining = null;
+        explainRequest = null;
+      }}
+    />
+  {/if}
+
   {#if notesOpen && opened}
     <NotesPanel
       {title}
       {lang}
       {notes}
+      seed={noteSeed}
       here="{where} · {pct}%"
       {placeOf}
       onsave={saveNote}
       onjump={jumpToNote}
       ondelete={deleteNote}
-      onclose={() => (notesOpen = false)}
+      onclose={() => {
+        notesOpen = false;
+        noteSeed = "";
+      }}
     />
   {/if}
 </div>
@@ -1052,6 +1391,27 @@
     margin: 0 0 10px;
   }
 
+  .vn-link {
+    height: 42px;
+    text-decoration: none;
+  }
+  .icon-only {
+    width: 42px;
+    padding: 0;
+  }
+  .remote {
+    position: fixed;
+    z-index: 64;
+    left: 50%;
+    top: 70px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px 8px 14px;
+    border-radius: 999px;
+    font-size: 13px;
+  }
   .seekbar {
     display: flex;
     flex-wrap: wrap;

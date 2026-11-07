@@ -232,3 +232,70 @@ button {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+/* Highlight colours (shared by the reader, Highlights and the Library). */
+mark.hl-yellow,
+mark.hl-green,
+mark.hl-blue,
+mark.hl-pink {
+  color: inherit;
+  border-radius: 4px;
+  padding: 1px 2px;
+}
+.hl-yellow {
+  background: rgba(255, 222, 77, 0.62);
+}
+.hl-green {
+  background: rgba(160, 230, 110, 0.55);
+}
+.hl-blue {
+  background: rgba(120, 200, 255, 0.45);
+}
+.hl-pink {
+  background: rgba(255, 160, 200, 0.5);
+}
+.swatch-yellow {
+  background: linear-gradient(180deg, #fff6b8, #f7cf2a);
+  border-color: #b48a00;
+}
+.swatch-green {
+  background: linear-gradient(180deg, #e4ffc4, #7fcf3a);
+  border-color: #4d8f1e;
+}
+.swatch-blue {
+  background: linear-gradient(180deg, #d6f1ff, #4fb6ee);
+  border-color: #2a7fb8;
+}
+.swatch-pink {
+  background: linear-gradient(180deg, #ffe0ee, #f478ae);
+  border-color: #b84a7c;
+}
+
+/* Glass section cards used across the screens. */
+.panel {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(255, 255, 255, 0.64));
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  border-radius: 18px;
+  padding: 18px 20px;
+  box-shadow: 0 14px 34px rgba(3, 58, 104, 0.14), inset 0 1px 0 #ffffff;
+  backdrop-filter: blur(18px) saturate(1.5);
+}
+.panel h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+/* Highlights in the reader, drawn with the CSS Custom Highlight API. */
+::highlight(hl-yellow) {
+  background-color: rgba(255, 222, 77, 0.62);
+}
+::highlight(hl-green) {
+  background-color: rgba(160, 230, 110, 0.55);
+}
+::highlight(hl-blue) {
+  background-color: rgba(120, 200, 255, 0.45);
+}
+::highlight(hl-pink) {
+  background-color: rgba(255, 160, 200, 0.5);
+}

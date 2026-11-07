@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
+export type BookFormat = "epub" | "comic" | "pdf";
+
 export interface Book {
   id: string;
   path: string;
@@ -12,6 +14,7 @@ export interface Book {
   spineLen: number;
   addedAt: number;
   lastOpenedAt: number | null;
+  /** EPUB: the spine item; comics and PDFs: the page (0-based). */
   chapter: number;
   /** Characters (see TextIndex) before the page the reader was on, in that chapter. */
   chapterChar: number | null;
@@ -19,6 +22,10 @@ export interface Book {
   beforeChar: boolean;
   chapterProgress: number;
   progress: number;
+  format: BookFormat;
+  /** Page count, for comics and PDFs. */
+  pages: number;
+  finishedAt: number | null;
 }
 
 export interface TocEntry {
@@ -36,6 +43,10 @@ export interface OpenedBook {
   toc: TocEntry[];
   /** Characters per hour at this book's pace so far (or overall), if there is enough reading logged. */
   charsPerHour: number | null;
+  /** Comics: the page images, in order. */
+  pages: string[];
+  /** Comics: a .mokuro file supplies each page's text. */
+  hasMokuro: boolean;
 }
 
 export interface ImportOutcome {
@@ -57,28 +68,129 @@ export interface PageRead {
   page: number;
   pagesInChapter: number;
   chars: number;
+  words: number;
+  mode: "reader" | "vn" | "manga";
   text: string;
   startedAt: number;
   endedAt: number;
 }
 
-export type NoteKind = "note" | "bookmark";
+export type NoteKind = "note" | "bookmark" | "highlight";
+export type HighlightColor = "yellow" | "green" | "blue" | "pink";
+export const HIGHLIGHT_COLORS: HighlightColor[] = ["yellow", "green", "blue", "pink"];
 
 export interface Note {
   id: number;
   bookId: string;
   kind: NoteKind;
   chapter: number;
+  /** Where the page started; for a highlight, where the highlighted text starts. */
   chapterChar: number;
   beforeChar: boolean;
+  /** Where a highlight ends. */
+  endChar: number | null;
   progress: number;
   excerpt: string;
   text: string;
+  /** The highlighted text. */
+  quote: string;
+  color: HighlightColor | "";
   createdAt: number;
   updatedAt: number;
 }
 
-export type NewNote = Pick<Note, "bookId" | "kind" | "chapter" | "chapterChar" | "beforeChar" | "progress" | "excerpt" | "text">;
+export interface LibraryNote extends Note {
+  bookTitle: string;
+  bookLanguage: string;
+  bookFormat: BookFormat;
+}
+
+export type NewNote = Pick<Note, "bookId" | "kind" | "chapter" | "chapterChar" | "beforeChar" | "progress" | "excerpt" | "text"> &
+  Partial<Pick<Note, "endChar" | "quote" | "color">>;
+
+export interface DayStat {
+  /** Local date, YYYY-MM-DD. */
+  day: string;
+  language: string;
+  seconds: number;
+  chars: number;
+  words: number;
+}
+
+export interface BookStat {
+  bookId: string;
+  title: string;
+  language: string;
+  seconds: number;
+  chars: number;
+  words: number;
+  firstAt: number;
+  lastAt: number;
+  sessions: number;
+}
+
+export interface ReadingStats {
+  days: DayStat[];
+  books: BookStat[];
+}
+
+export interface DevicePosition {
+  bookId: string;
+  device: string;
+  deviceId: string;
+  percentage: number;
+  /** KOReader xpointer. */
+  progress: string;
+  updatedAt: number;
+}
+
+export interface RemoteProgress {
+  document: string;
+  progress: string;
+  percentage: number;
+  device: string;
+  deviceId: string;
+  /** Unix seconds. */
+  timestamp: number;
+}
+
+export interface SyncResult {
+  positions: number;
+  error: string | null;
+  at: number;
+}
+
+/** Text found on a comic or scanned page, in page-image pixels. */
+export interface TextPage {
+  width: number;
+  height: number;
+  lines: TextLine[];
+}
+
+export interface TextLine {
+  text: string;
+  vertical: boolean;
+  /** x, y, width, height. */
+  bbox: [number, number, number, number];
+  chars?: [number, number, number, number][];
+  fontSize?: number;
+  block: number;
+}
+
+export interface Availability {
+  available: boolean;
+  detail: string;
+}
+
+export interface ExplainRequest {
+  /** line: one line explained; scene: the story so far; vn: VN mode's JSON card (points + scene). */
+  kind: "line" | "scene" | "vn";
+  line?: string;
+  context: string;
+  title: string;
+  language: string;
+  answerIn: "en" | "ja";
+}
 
 /** What Gromit's Hachidori engine host page last reported (src-tauri/hachidori-addon/gromit/host.js). */
 export interface HostStatus {
@@ -101,26 +213,66 @@ export interface HachidoriInfo {
 // Tauri serves custom protocols as http://<scheme>.localhost on Windows.
 const BOOK_BASE = navigator.userAgent.includes("Windows") ? "http://book.localhost/" : "book://localhost/";
 
-/** URL of a file inside a book, served by the Rust side from the EPUB. */
+/** URL of a file inside a book, served by the Rust side. `_gromit/file` is the book file itself. */
 export function bookUrl(bookId: string, path: string): string {
   return BOOK_BASE + encodeURIComponent(bookId) + "/" + path.split("/").map(encodeURIComponent).join("/");
 }
 
+/** URL of a file in one of the folders chosen in Settings (VN mode's photos and music). */
+export function localUrl(path: string): string {
+  return bookUrl("_local", path);
+}
+
+/** A data request to the backend (src-tauri/src/backend.rs). */
+function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  return invoke<T>("call", { cmd, args });
+}
+
+/** Minutes east of UTC, for grouping reading by local day. */
+export const tzOffsetMin = () => -new Date().getTimezoneOffset();
+
 export const api = {
-  importBooks: (paths: string[]) => invoke<ImportOutcome>("import_books", { paths }),
-  listBooks: () => invoke<Book[]>("list_books"),
-  openBook: (id: string) => invoke<OpenedBook>("open_book", { id }),
-  savePosition: (id: string, position: Position) => invoke<void>("save_position", { id, position }),
-  setBookVertical: (id: string, vertical: boolean) => invoke<void>("set_book_vertical", { id, vertical }),
-  listNotes: (bookId: string) => invoke<Note[]>("list_notes", { bookId }),
-  addNote: (note: NewNote) => invoke<Note>("add_note", { note }),
-  updateNote: (id: number, text: string) => invoke<Note>("update_note", { id, text }),
-  deleteNote: (id: number) => invoke<void>("delete_note", { id }),
-  getSettings: () => invoke<Record<string, unknown>>("get_settings"),
-  setSetting: (key: string, value: unknown) => invoke<void>("set_setting", { key, value }),
-  takeLaunchFiles: () => invoke<string[]>("take_launch_files"),
-  logPage: (page: PageRead) => invoke<void>("log_page", { page }),
-  readingLogPath: () => invoke<string>("reading_log_path"),
+  importBooks: (paths: string[]) => call<ImportOutcome>("import_books", { paths }),
+  listBooks: () => call<Book[]>("list_books"),
+  openBook: (id: string) => call<OpenedBook>("open_book", { id }),
+  removeBook: (id: string) => call<void>("remove_book", { id }),
+  setFinished: (id: string, finished: boolean) => call<void>("set_finished", { id, finished }),
+  setPages: (id: string, pages: number) => call<void>("set_pages", { id, pages }),
+  savePosition: (id: string, position: Position) => call<void>("save_position", { id, position }),
+  setBookVertical: (id: string, vertical: boolean) => call<void>("set_book_vertical", { id, vertical }),
+  listNotes: (bookId: string) => call<Note[]>("list_notes", { bookId }),
+  libraryNotes: (kinds: NoteKind[] = []) => call<LibraryNote[]>("library_notes", { kinds }),
+  addNote: (note: NewNote) => call<Note>("add_note", { note }),
+  updateNote: (id: number, text: string) => call<Note>("update_note", { id, text }),
+  recolorNote: (id: number, color: HighlightColor) => call<Note>("recolor_note", { id, color }),
+  deleteNote: (id: number) => call<void>("delete_note", { id }),
+  getSettings: () => call<Record<string, unknown>>("get_settings"),
+  setSetting: (key: string, value: unknown) => call<void>("set_setting", { key, value }),
+  takeLaunchFiles: () => call<string[]>("take_launch_files"),
+  logPage: (page: PageRead) => call<void>("log_page", { page }),
+  readingLogPath: () => call<string>("reading_log_path"),
+  writeTextFile: (path: string, text: string) => call<void>("write_text_file", { path, text }),
+  readingStats: () => call<ReadingStats>("reading_stats", { tzOffsetMin: tzOffsetMin() }),
+  devicePositions: () => call<DevicePosition[]>("device_positions"),
+  /** The book's pictures in reading order, with the spine item that first shows each. */
+  bookImages: (id: string) => call<{ path: string; chapter: number }[]>("book_images", { id }),
+  listFolder: (path: string, kind: "image" | "audio") => call<string[]>("list_folder", { path, kind }),
+  comicText: (id: string, page: number) => call<TextPage | null>("comic_text", { id, page }),
+  ocrImage: (id: string, page: number, image: string) => call<TextPage>("ocr_image", { id, page, image }),
+  ocrStatus: () => call<Availability & { engine: string }>("ocr_status"),
+  ocrProgress: (id: string) => call<number>("ocr_progress", { id }),
+  saveCover: (id: string, image: string) => call<void>("save_cover", { id, image }),
+  claudeStatus: () => call<Availability & { version: string }>("claude_status"),
+  explain: (request: ExplainRequest) => call<{ text: string }>("explain", { request }),
+  ankiStatus: () => call<Availability & { version: number }>("anki_status"),
+  ankiAttachPicture: (image: string, fileName: string) =>
+    call<{ noteId: number }>("anki_attach_picture", { image, fileName }),
+  syncLogin: (server: string, user: string, password: string) => call<void>("sync_login", { server, user, password }),
+  syncLogout: () => call<void>("sync_logout"),
+  syncPull: (id: string) => call<RemoteProgress | null>("sync_pull", { id }),
+  syncPush: (id: string, progress: string, percentage: number) => call<void>("sync_push", { id, progress, percentage }),
+  syncNow: () => call<SyncResult>("sync_now", { tzOffsetMin: tzOffsetMin() }),
+  // Window-side commands (lib.rs).
   hachidoriInfo: () => invoke<HachidoriInfo>("hachidori_info"),
   hachidoriStart: () => invoke<boolean>("hachidori_start"),
   openHachidoriSettings: () => invoke<void>("open_hachidori_settings"),

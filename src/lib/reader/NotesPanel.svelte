@@ -9,14 +9,17 @@
     /** Where a new note would go: "第一章 · 34%". */
     here: string;
     placeOf: (note: Note) => string;
+    /** Text to start the new note with (a quote from the page). */
+    seed?: string;
     onsave: (text: string) => Promise<boolean>;
     onjump: (note: Note) => void;
     ondelete: (note: Note) => void;
     onclose: () => void;
   }
-  let { title, lang, notes, here, placeOf, onsave, onjump, ondelete, onclose }: Props = $props();
+  let { title, lang, notes, here, placeOf, seed = "", onsave, onjump, ondelete, onclose }: Props = $props();
 
-  let draft = $state("");
+  // svelte-ignore state_referenced_locally
+  let draft = $state(seed);
   let saving = $state(false);
 
   const summary = $derived.by(() => {

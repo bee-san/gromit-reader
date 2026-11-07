@@ -1,4 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { settings } from "./settings.svelte";
 
 /** App-wide UI state shared by the title bar and the pages. */
 export const ui = $state({
@@ -6,15 +7,19 @@ export const ui = $state({
   title: "",
   /** Full-screen reading: the title bar and reader chrome are hidden. */
   focus: false,
+  /** The title bar's search text, which the Library and Highlights filter by. */
+  search: "",
 });
 
 /**
  * Shows the book in our title bar and in the real window title, which is what
- * Tidepool and the taskbar see: "吾輩は猫である — Gromit Reader".
+ * Tidepool and the taskbar see: "吾輩は猫である — Gromit Reader". Settings →
+ * Tidepool can keep the window title plain.
  */
 export function setDocumentTitle(title: string) {
   ui.title = title;
+  const named = title && settings["tidepool.windowTitle"];
   getCurrentWindow()
-    .setTitle(title ? `${title} — Gromit Reader` : "Gromit Reader")
+    .setTitle(named ? `${title} — Gromit Reader` : "Gromit Reader")
     .catch((e) => console.error("setTitle", e));
 }

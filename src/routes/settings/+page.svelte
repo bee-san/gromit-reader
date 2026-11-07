@@ -1,0 +1,600 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { open } from "@tauri-apps/plugin-dialog";
+  import { revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { api } from "$lib/api";
+  import { strings, i18n, ago } from "$lib/i18n.svelte";
+  import { settings, setSetting, reloadSettings, type Settings } from "$lib/settings.svelte";
+  import { status, refreshAnki, refreshHachidori, refreshDevices, syncNow, syncConfigured, deviceSummaries, hachidoriTone } from "$lib/status.svelte";
+  import { setDocumentTitle } from "$lib/ui.svelte";
+  import Page from "$lib/Page.svelte";
+  import Icon from "$lib/Icon.svelte";
+  import Section from "$lib/settings/Section.svelte";
+  import Switch from "$lib/settings/Switch.svelte";
+  import Choice from "$lib/settings/Choice.svelte";
+
+  const t = strings({
+    en: {
+      title: "Sync & settings",
+      subtitle: "Hachidori, Anki, Matcha devices and how books look",
+      // Hachidori
+      hachidori: "Hachidori dictionary",
+      hStatus: {
+        linked: "Linked",
+        standalone: "Its own dictionaries",
+        connecting: "Reconnecting",
+        "link-failed": "Not linked yet",
+        error: "Engine error",
+        starting: "Starting",
+        unsupported: "Windows only",
+        missing: "Not set up",
+      } as Record<string, string>,
+      connection: "Connection",
+      link: "Link to Hachidori in my browser",
+      linkSub: "Use its dictionaries and settings through Hachidori Relay in Anki",
+      own: "Gromit's own Hachidori",
+      ownSub: "Import dictionaries into Gromit Reader separately",
+      relayNote: "Linking needs Anki open with the Hachidori Relay add-on (Hachidori's Settings → Sharing offers it). Gromit keeps trying, so opening Anki later is enough.",
+      hachidoriSettings: "Hachidori settings",
+      hachidoriSettingsSub: "Lookup blur, your custom dictionary, Anki templates, themes and keys all live in Hachidori's own settings.",
+      restart: "Restart Hachidori",
+      // Anki
+      anki: "Anki",
+      ankiConnected: "AnkiConnect connected",
+      ankiOff: "Anki isn't open",
+      ankiNote: "Hachidori adds the cards: its pop-up's Anki button uses the deck and note type set in Hachidori. Gromit only attaches page pictures to them.",
+      pictureField: "Picture field",
+      pictureFieldSub: "Where “Attach page to card” puts the page or scene picture",
+      ankiUrl: "AnkiConnect address",
+      check: "Check",
+      // OCR
+      ocr: "OCR",
+      ocrBanner: "Text in manga and scanned PDFs is found automatically",
+      ocrBannerSub: (engine: string) => `Uses ${engine} · a .mokuro file next to a comic is used first`,
+      ocrMissing: "No OCR engine on this PC",
+      pdfOnImport: "Read PDFs with no text layer when they're added",
+      pdfOnImportSub: "Works through the pages in the background, so lookups are ready when you get there",
+      // AI
+      ai: "AI explanations",
+      claudeOk: "Connected to Claude Code",
+      claudeOkSub: (v: string) => `Uses the Claude Code install on this PC · ${v}`,
+      claudeMissing: "Claude Code isn't set up",
+      claudeMissingSub: "Install Claude Code and sign in, then come back. Explanations run through it.",
+      explainLine: "Explain a line's grammar",
+      explainLineSub: "Use Explain on a selection while reading",
+      explainScene: "Explain the scene so far",
+      explainSceneSub: "Only uses what you've already read, so no spoilers",
+      model: "Model",
+      modelSub: "Leave empty for Claude Code's default",
+      // Language & reading
+      reading: "Language & reading",
+      uiLanguage: "Interface language",
+      detected: "Book language and text direction are detected automatically",
+      detectedSub: "Japanese, English and more · vertical or horizontal follows each book",
+      goal: "Daily reading goal (minutes)",
+      // Matcha
+      matcha: "Matcha devices",
+      server: "Sync server",
+      user: "Username",
+      password: "Password",
+      signIn: "Sign in",
+      signingIn: "Signing in…",
+      signedInAs: (user: string, server: string) => `Signed in as ${user} on ${server}`,
+      signOut: "Sign out",
+      matching: "How books are matched",
+      byName: "By file name (Matcha's default)",
+      byContent: "By file content (Binary, KOReader's partial MD5)",
+      matchingSub: "Use the same choice as Document Matching on your device.",
+      paired: "Devices",
+      syncedBooks: (ago: string, n: number) => `Synced ${ago} · ${n} ${n === 1 ? "book" : "books"}`,
+      noDevices: "No device has synced a book you have here yet.",
+      whatToSync: "What to sync",
+      positions: "Reading positions (furthest-position badges)",
+      insights: "Insights: minutes, streaks, books finished",
+      syncNow: "Sync now",
+      syncing: "Syncing…",
+      upToDate: "Up to date",
+      lastSynced: (ago: string) => `Last synced ${ago}`,
+      pairHelp: "To add a device: on it, open Settings → Connectivity → CrossPoint Sync and sign in to the same server and account.",
+      // VN
+      vn: "VN mode",
+      background: "Background",
+      bgBook: "Pictures from the book",
+      bgFolder: "A folder of my photos",
+      bgPerBook: "One photo per book",
+      linesPerScene: "Lines before the background changes",
+      linesPerSceneSub: "Holds each scene for a while, like a visual novel",
+      photoFolder: "Photo folder",
+      musicFolder: "Music folder",
+      browse: "Browse",
+      speed: "Auto-advance speed",
+      cpm: (n: number) => `${n} chars/min`,
+      countVn: "Count VN reading in Insights",
+      // Tidepool
+      tidepoolSub: "Let Tidepool see what you're reading",
+      windowTitle: "Put the book title in the window name",
+      windowTitleSub: "For example “吾輩は猫である — Gromit Reader”",
+      logPages: "Record every page you read",
+      logPagesSub: "Book, page, text and time go into a local database Tidepool can read. Insights uses it too.",
+      logFile: "Reading log file",
+      show: "Show in folder",
+    },
+    ja: {
+      title: "同期・設定",
+      subtitle: "Hachidori・Anki・Matcha端末と本の表示",
+      hachidori: "Hachidori辞書",
+      hStatus: {
+        linked: "連携中",
+        standalone: "専用の辞書",
+        connecting: "再接続中",
+        "link-failed": "未連携",
+        error: "エンジンエラー",
+        starting: "起動中",
+        unsupported: "Windows専用",
+        missing: "未設定",
+      } as Record<string, string>,
+      connection: "接続",
+      link: "ブラウザのHachidoriと連携",
+      linkSub: "Anki内のHachidori Relay経由で、その辞書と設定を使います",
+      own: "Gromit専用のHachidori",
+      ownSub: "Gromit Readerに別途辞書をインポートします",
+      relayNote: "連携にはHachidori Relayアドオン入りのAnkiが必要です（HachidoriのSettings → Sharingから入手できます）。Gromitは接続を試し続けるので、後からAnkiを開くだけで大丈夫です。",
+      hachidoriSettings: "Hachidoriの設定",
+      hachidoriSettingsSub: "ルックアップぼかし・カスタム辞書・Ankiテンプレート・テーマ・キーはHachidoriの設定にあります。",
+      restart: "Hachidoriを再起動",
+      anki: "Anki",
+      ankiConnected: "AnkiConnect接続済み",
+      ankiOff: "Ankiが起動していません",
+      ankiNote: "カードを追加するのはHachidoriです。ポップアップのAnkiボタンはHachidoriで設定したデッキとノートタイプを使います。Gromitはページの画像を追加するだけです。",
+      pictureField: "画像フィールド",
+      pictureFieldSub: "「ページをカードに追加」で画像を入れるフィールド",
+      ankiUrl: "AnkiConnectのアドレス",
+      check: "確認",
+      ocr: "OCR",
+      ocrBanner: "漫画とスキャンPDFの文字は自動で読み取ります",
+      ocrBannerSub: (engine: string) => `${engine}を使用 · 漫画の隣に.mokuroファイルがあればそれを優先`,
+      ocrMissing: "このPCにはOCRエンジンがありません",
+      pdfOnImport: "文字のないPDFを追加時に読み取る",
+      pdfOnImportSub: "バックグラウンドで読み取るので、そのページに着く頃には辞書を引けます",
+      ai: "AI解説",
+      claudeOk: "Claude Codeに接続済み",
+      claudeOkSub: (v: string) => `このPCのClaude Codeを使用 · ${v}`,
+      claudeMissing: "Claude Codeが設定されていません",
+      claudeMissingSub: "Claude Codeをインストールしてサインインしてください。解説はそれを通じて行います。",
+      explainLine: "行の文法を解説",
+      explainLineSub: "読書中に選択して「解説」",
+      explainScene: "ここまでのあらすじを解説",
+      explainSceneSub: "読んだところまでの内容だけを使うので、ネタバレしません",
+      model: "モデル",
+      modelSub: "空欄ならClaude Codeの既定のモデル",
+      reading: "言語と読書",
+      uiLanguage: "表示言語",
+      detected: "本の言語と組み方向は自動で判定します",
+      detectedSub: "日本語・英語など · 縦書きか横書きかは本ごとに従います",
+      goal: "1日の読書目標（分）",
+      matcha: "Matcha端末",
+      server: "同期サーバー",
+      user: "ユーザー名",
+      password: "パスワード",
+      signIn: "サインイン",
+      signingIn: "サインイン中…",
+      signedInAs: (user: string, server: string) => `${server}に${user}としてサインイン中`,
+      signOut: "サインアウト",
+      matching: "本の照合方法",
+      byName: "ファイル名で（Matchaの既定）",
+      byContent: "ファイルの内容で（バイナリ、KOReaderの部分MD5）",
+      matchingSub: "端末のDocument Matchingと同じものを選んでください。",
+      paired: "端末",
+      syncedBooks: (ago: string, n: number) => `${ago}に同期 · ${n}冊`,
+      noDevices: "ここにある本を同期した端末はまだありません。",
+      whatToSync: "同期する内容",
+      positions: "読書位置（最も進んだ位置のバッジ）",
+      insights: "読書記録: 時間・連続日数・読了",
+      syncNow: "今すぐ同期",
+      syncing: "同期中…",
+      upToDate: "最新の状態",
+      lastSynced: (ago: string) => `最終同期 ${ago}`,
+      pairHelp: "端末を追加するには、端末でSettings → Connectivity → CrossPoint Syncを開き、同じサーバーとアカウントでサインインしてください。",
+      vn: "VNモード",
+      background: "背景",
+      bgBook: "本の挿絵",
+      bgFolder: "写真フォルダー",
+      bgPerBook: "本ごとに1枚",
+      linesPerScene: "背景を切り替えるまでの行数",
+      linesPerSceneSub: "ビジュアルノベルのように場面をしばらく保ちます",
+      photoFolder: "写真フォルダー",
+      musicFolder: "音楽フォルダー",
+      browse: "参照",
+      speed: "自動送りの速さ",
+      cpm: (n: number) => `毎分${n}字`,
+      countVn: "VNモードの読書を記録に含める",
+      tidepoolSub: "読んでいる本をTidepoolに伝えます",
+      windowTitle: "ウィンドウ名に本のタイトルを入れる",
+      windowTitleSub: "例:「吾輩は猫である — Gromit Reader」",
+      logPages: "読んだページをすべて記録",
+      logPagesSub: "本・ページ・本文・時間を、Tidepoolが読めるローカルのデータベースに保存します。読書記録でも使います。",
+      logFile: "読書ログのファイル",
+      show: "フォルダーで表示",
+    },
+  });
+
+  let claude = $state<{ available: boolean; version: string; detail: string } | null>(null);
+  let ocr = $state<{ available: boolean; engine: string; detail: string } | null>(null);
+  let logPath = $state("");
+  let server = $state("");
+  let user = $state("");
+  let password = $state("");
+  let signing = $state(false);
+  let signError = $state("");
+  let now = $state(Date.now());
+
+  const hState = $derived.by(() => {
+    const h = status.hachidori;
+    if (!h) return "starting";
+    if (!h.supported) return "unsupported";
+    if (!h.prepared) return "missing";
+    return h.status?.state ?? "starting";
+  });
+
+  function set<K extends keyof Settings>(key: K) {
+    return (value: Settings[K]) => setSetting(key, value);
+  }
+
+  async function setLink(link: boolean) {
+    await setSetting("hachidori.link", link);
+    await api.hachidoriStart().catch(() => {});
+    await refreshHachidori();
+  }
+
+  async function signIn() {
+    signing = true;
+    signError = "";
+    try {
+      await api.syncLogin(server, user, password);
+      password = "";
+      await reloadSettings();
+      await syncNow();
+    } catch (e) {
+      signError = String(e);
+    } finally {
+      signing = false;
+    }
+  }
+
+  async function signOut() {
+    await api.syncLogout();
+    await reloadSettings();
+  }
+
+  async function pickFolder(key: "vn.photoFolder" | "vn.musicFolder") {
+    const picked = await open({ directory: true, defaultPath: settings[key] || undefined });
+    if (typeof picked === "string") setSetting(key, picked);
+  }
+
+  onMount(() => {
+    setDocumentTitle("");
+    refreshHachidori();
+    refreshAnki();
+    if (syncConfigured()) refreshDevices();
+    server = settings["sync.server"];
+    user = settings["sync.user"];
+    api.claudeStatus().then((c) => (claude = c)).catch(() => {});
+    api.ocrStatus().then((o) => (ocr = o)).catch(() => {});
+    api.readingLogPath().then((p) => (logPath = p)).catch(() => {});
+    const timer = setInterval(() => (now = Date.now()), 30_000);
+    return () => clearInterval(timer);
+  });
+</script>
+
+<Page current="settings">
+  <section class="panel head">
+    <h1>{t.s.title}</h1>
+    <p>{t.s.subtitle}</p>
+  </section>
+
+  <div class="columns">
+    <div class="column">
+      <Section id="s-hachidori" title={t.s.hachidori} color="blue" icon="book-open">
+        {#snippet aside()}
+          <span class="pill {hachidoriTone(status.hachidori)}">{t.s.hStatus[hState] ?? hState}</span>
+        {/snippet}
+        {#if status.hachidori?.status?.detail && hState !== "standalone"}<p class="hint mono">{status.hachidori?.status?.detail}</p>{/if}
+        <fieldset>
+          <legend class="eyebrow">{t.s.connection}</legend>
+          <Choice
+            name="hachidori-link"
+            value={settings["hachidori.link"] ? "link" : "own"}
+            options={[
+              { value: "link", label: t.s.link, sub: t.s.linkSub },
+              { value: "own", label: t.s.own, sub: t.s.ownSub },
+            ]}
+            onchange={(v) => setLink(v === "link")}
+          />
+        </fieldset>
+        <p class="hint">{t.s.relayNote}</p>
+        <div class="divider row">
+          <span class="grow hint">{t.s.hachidoriSettingsSub}</span>
+          <button type="button" class="gel toggle" onclick={() => api.openHachidoriSettings().catch((e) => alert(String(e)))}>{t.s.hachidoriSettings}</button>
+          <button type="button" class="gel toggle" onclick={() => api.hachidoriStart().finally(refreshHachidori)}>{t.s.restart}</button>
+        </div>
+      </Section>
+
+      <Section id="s-anki" title={t.s.anki} color="lime" icon="cards">
+        {#snippet aside()}
+          <span class="inline"><span class="led" class:stale={!status.anki?.available}></span>{status.anki?.available ? t.s.ankiConnected : t.s.ankiOff}</span>
+        {/snippet}
+        <p class="hint">{t.s.ankiNote}</p>
+        <div class="row">
+          <label class="field grow">
+            {t.s.pictureField}
+            <input value={settings["anki.pictureField"]} onchange={(e) => setSetting("anki.pictureField", e.currentTarget.value.trim() || "Picture")} />
+          </label>
+          <label class="field grow">
+            {t.s.ankiUrl}
+            <input value={settings["anki.url"]} onchange={(e) => setSetting("anki.url", e.currentTarget.value.trim() || "http://127.0.0.1:8765").then(refreshAnki)} />
+          </label>
+        </div>
+        <p class="hint">{t.s.pictureFieldSub}</p>
+      </Section>
+
+      <Section id="s-ocr" title={t.s.ocr} color="teal" icon="scan">
+        <div class="banner" class:warn={ocr && !ocr.available}>
+          <Icon name={ocr?.available ? "check" : "eye"} size={18} stroke={ocr?.available ? "#2a8c10" : "#a06d00"} />
+          <span>
+            <b>{ocr?.available || !ocr ? t.s.ocrBanner : t.s.ocrMissing}</b>
+            <small>{ocr?.available ? t.s.ocrBannerSub(ocr.engine) : ocr?.detail ?? ""}</small>
+          </span>
+        </div>
+        <Switch checked={settings["ocr.pdfOnImport"]} label={t.s.pdfOnImport} sub={t.s.pdfOnImportSub} onchange={set("ocr.pdfOnImport")} />
+      </Section>
+
+      <Section id="s-ai" title={t.s.ai} color="violet" icon="sparkles">
+        <div class="banner" class:warn={claude && !claude.available}>
+          <span class="led" class:stale={!claude?.available}></span>
+          <span>
+            <b>{claude?.available ? t.s.claudeOk : claude ? t.s.claudeMissing : "…"}</b>
+            <small>{claude?.available ? t.s.claudeOkSub(claude.version) : claude ? t.s.claudeMissingSub : ""}</small>
+          </span>
+        </div>
+        <Switch checked={settings["claude.line"]} label={t.s.explainLine} sub={t.s.explainLineSub} onchange={set("claude.line")} />
+        <Switch checked={settings["claude.scene"]} label={t.s.explainScene} sub={t.s.explainSceneSub} onchange={set("claude.scene")} />
+        <label class="field">
+          {t.s.model}
+          <input value={settings["claude.model"]} placeholder="sonnet" onchange={(e) => setSetting("claude.model", e.currentTarget.value.trim())} />
+        </label>
+        <p class="hint">{t.s.modelSub}</p>
+      </Section>
+    </div>
+
+    <div class="column">
+      <Section id="s-reading" title={t.s.reading} color="amber" icon="glyphs">
+        <fieldset>
+          <legend class="eyebrow">{t.s.uiLanguage}</legend>
+          <Choice
+            name="ui-lang"
+            value={i18n.lang}
+            options={[
+              { value: "en", label: "English" },
+              { value: "ja", label: "日本語", lang: "ja" },
+            ]}
+            onchange={(v) => setSetting("ui.lang", v)}
+          />
+        </fieldset>
+        <div class="banner">
+          <Icon name="check" size={18} stroke="#2a8c10" />
+          <span><b>{t.s.detected}</b><small>{t.s.detectedSub}</small></span>
+        </div>
+        <label class="field">
+          {t.s.goal}
+          <input type="number" min="5" max="600" value={settings["insights.dailyGoalMin"]} onchange={(e) => setSetting("insights.dailyGoalMin", Math.max(5, Math.min(600, Number(e.currentTarget.value) || 60)))} />
+        </label>
+      </Section>
+
+      <Section id="s-matcha" title={t.s.matcha} color="lime" icon="ereader">
+        {#if syncConfigured()}
+          <div class="banner">
+            <span class="led"></span>
+            <span class="grow">
+              <b>{t.s.signedInAs(settings["sync.user"], settings["sync.server"] || "sync.crosspointreader.com")}</b>
+              <small>{settings["sync.lastAt"] ? t.s.lastSynced(ago(settings["sync.lastAt"], now)) : ""}</small>
+            </span>
+            <button type="button" class="gel toggle small" onclick={signOut}>{t.s.signOut}</button>
+          </div>
+        {:else}
+          <label class="field">
+            {t.s.server}
+            <input bind:value={server} placeholder="https://sync.crosspointreader.com" />
+          </label>
+          <div class="row">
+            <label class="field grow">{t.s.user}<input bind:value={user} autocomplete="username" /></label>
+            <label class="field grow">{t.s.password}<input type="password" bind:value={password} autocomplete="current-password" /></label>
+          </div>
+          {#if signError}<p class="err" role="alert">{signError}</p>{/if}
+          <button type="button" class="gel" disabled={signing || !user || !password} onclick={signIn}>{signing ? t.s.signingIn : t.s.signIn}</button>
+        {/if}
+        <label class="field">
+          {t.s.matching}
+          <select value={settings["sync.matching"]} onchange={(e) => setSetting("sync.matching", e.currentTarget.value === "binary" ? "binary" : "filename")}>
+            <option value="filename">{t.s.byName}</option>
+            <option value="binary">{t.s.byContent}</option>
+          </select>
+        </label>
+        <p class="hint">{t.s.matchingSub}</p>
+        {#if syncConfigured()}
+          <div class="divider">
+            <span class="eyebrow">{t.s.paired}</span>
+            {#each deviceSummaries(status.devices) as d (d.device)}
+              <div class="device">
+                <span class="led" class:stale={now - d.at > 86_400_000}></span>
+                <span><b>{d.device}</b><small>{t.s.syncedBooks(ago(d.at, now), d.books)}</small></span>
+              </div>
+            {:else}
+              <p class="hint">{t.s.noDevices}</p>
+            {/each}
+          </div>
+          <fieldset class="divider">
+            <legend class="eyebrow">{t.s.whatToSync}</legend>
+            <Switch checked={settings["sync.positions"]} label={t.s.positions} onchange={set("sync.positions")} />
+            <Switch checked={settings["sync.insights"]} label={t.s.insights} onchange={set("sync.insights")} />
+          </fieldset>
+          {#if status.sync.state === "error"}<p class="err" role="alert">{status.sync.error}</p>{/if}
+          <button type="button" class="gel" disabled={status.sync.state === "syncing"} onclick={syncNow}>
+            <Icon name="sync" size={16} />
+            {status.sync.state === "syncing" ? t.s.syncing : status.sync.state === "done" ? t.s.upToDate : t.s.syncNow}
+          </button>
+        {/if}
+        <p class="hint">{t.s.pairHelp}</p>
+      </Section>
+
+      <Section id="s-vn" title={t.s.vn} color="navy" icon="bubble">
+        <fieldset>
+          <legend class="eyebrow">{t.s.background}</legend>
+          <Choice
+            name="vn-bg"
+            value={settings["vn.background"]}
+            options={[
+              { value: "book", label: t.s.bgBook },
+              { value: "folder", label: t.s.bgFolder },
+              { value: "perbook", label: t.s.bgPerBook },
+            ]}
+            onchange={set("vn.background")}
+          />
+        </fieldset>
+        <div class="row">
+          <span class="grow"><b>{t.s.linesPerScene}</b><br /><small class="hint">{t.s.linesPerSceneSub}</small></span>
+          <input class="num" type="number" min="1" max="200" aria-label={t.s.linesPerScene} value={settings["vn.linesPerScene"]} onchange={(e) => setSetting("vn.linesPerScene", Math.max(1, Math.min(200, Number(e.currentTarget.value) || 10)))} />
+        </div>
+        <div class="row">
+          <label class="field grow">{t.s.photoFolder}<input value={settings["vn.photoFolder"]} onchange={(e) => setSetting("vn.photoFolder", e.currentTarget.value.trim())} /></label>
+          <button type="button" class="gel toggle browse" onclick={() => pickFolder("vn.photoFolder")}><Icon name="folder" size={16} />{t.s.browse}</button>
+        </div>
+        <div class="row">
+          <label class="field grow">{t.s.musicFolder}<input value={settings["vn.musicFolder"]} onchange={(e) => setSetting("vn.musicFolder", e.currentTarget.value.trim())} /></label>
+          <button type="button" class="gel toggle browse" onclick={() => pickFolder("vn.musicFolder")}><Icon name="music" size={16} />{t.s.browse}</button>
+        </div>
+        <label class="field">
+          <span class="spread"><span>{t.s.speed}</span><span class="value">{t.s.cpm(settings["vn.speed"])}</span></span>
+          <input type="range" min="200" max="1200" step="50" value={settings["vn.speed"]} oninput={(e) => (settings["vn.speed"] = Number(e.currentTarget.value))} onchange={(e) => setSetting("vn.speed", Number(e.currentTarget.value))} />
+        </label>
+        <Switch checked={settings["vn.countInInsights"]} label={t.s.countVn} onchange={set("vn.countInInsights")} />
+      </Section>
+
+      <Section id="s-tidepool" title="Tidepool" color="teal" icon="waves">
+        <p class="hint">{t.s.tidepoolSub}</p>
+        <Switch checked={settings["tidepool.windowTitle"]} label={t.s.windowTitle} sub={t.s.windowTitleSub} onchange={set("tidepool.windowTitle")} />
+        <Switch checked={settings["tidepool.log"]} label={t.s.logPages} sub={t.s.logPagesSub} onchange={set("tidepool.log")} />
+        <div class="row">
+          <label class="field grow">{t.s.logFile}<input readonly value={logPath} /></label>
+          <button type="button" class="gel toggle browse" disabled={!logPath} onclick={() => revealItemInDir(logPath).catch(() => {})}><Icon name="folder" size={16} />{t.s.show}</button>
+        </div>
+      </Section>
+    </div>
+  </div>
+</Page>
+
+<style>
+  .head h1 {
+    margin: 0;
+    font-size: 26px;
+    font-weight: 700;
+  }
+  .head p {
+    margin: 2px 0 0;
+    font-size: 13px;
+    color: #31506a;
+  }
+  .columns {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .column {
+    flex: 1 1 420px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #183f0a;
+    background: linear-gradient(180deg, #f7fff0, #ddf6c8);
+    border: 1px solid #8fcf6a;
+  }
+  .pill.wait {
+    color: #5a3d00;
+    background: linear-gradient(180deg, #fffbea, #fdeec2);
+    border-color: #e5c66b;
+  }
+  .pill.bad {
+    color: #7a1f0c;
+    background: linear-gradient(180deg, #fff1ed, #fbd5ca);
+    border-color: #e59a85;
+  }
+  .inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .mono {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11.5px;
+    overflow-wrap: anywhere;
+  }
+  .err {
+    margin: 0;
+    font-size: 12.5px;
+    color: #7a1f0c;
+  }
+  .device {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 8px;
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.7);
+  }
+  .device span:last-child {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.3;
+  }
+  .device small {
+    font-size: 12px;
+    color: #31506a;
+  }
+  .num {
+    width: 84px;
+    height: 44px;
+    padding: 0 10px;
+    border-radius: 10px;
+    border: 1px solid #9cc8e4;
+    background: linear-gradient(180deg, #ffffff, #f2f9fd);
+    font: inherit;
+  }
+  .browse {
+    align-self: flex-end;
+    height: 44px;
+  }
+  .spread {
+    display: flex;
+    justify-content: space-between;
+  }
+  .value {
+    color: var(--ink);
+  }
+  input[type="range"] {
+    width: 100%;
+    height: 44px;
+  }
+</style>

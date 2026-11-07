@@ -1,29 +1,34 @@
 // Runs Gromit Reader's real frontend (the Vite dev server) in headless
-// Chromium, which uses Blink as WebView2 does, with a stand-in for the Tauri
-// backend. Use it to see and drive the reader without Windows (WebKitGTK can't
-// load Hachidori, and paints nothing in a sandbox without a GPU).
+// Chromium, which uses Blink as WebView2 does, against the real backend: the
+// dev server (src-tauri/src/devserver.rs) answers every data request with the
+// same Rust code the app runs, on a throwaway data folder. Use it to see and
+// drive the UI without Windows (WebKitGTK can't load Hachidori, and paints
+// nothing in a sandbox without a GPU).
 //
-//   invoke()     answered in the page from an in-memory store (window.__MOCK__)
-//   open_book    returns what the real Rust parser produced for the book:
-//                GROMIT_TEST_EPUB=book.epub cargo test parses_a_real_book -- --ignored --nocapture
-//                prints it on the line starting BOOK_JSON (see reader-preview.mjs)
-//   book files   served out of the EPUB by intercepting http://book.localhost/ over CDP
-//
-// It serves one book or several (see launch). Tauri events are never sent.
-import { spawn } from "node:child_process";
+//   invoke("call")      POSTed to the dev server
+//   book files          http://book.localhost/… requests, fetched from the dev server over CDP
+//   window commands     (Hachidori) answered in the page: Hachidori shows as linked
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { readZip } from "../prepare-hachidori.mjs";
 
+const root = path.resolve(import.meta.dirname, "..", "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const MIME = { xhtml: "application/xhtml+xml", html: "text/html", css: "text/css", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", svg: "image/svg+xml" };
 
-function backendScript(opened, initial) {
+function freePort() {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+function pageScript(port, hachidori) {
   return `(() => {
-  const BOOKS = ${JSON.stringify(opened)};
-  const store = Object.assign({ settings: {}, notes: [], nextId: 1, positions: [], log: [], vertical: null }, ${JSON.stringify(initial ?? {})});
-  window.__MOCK__ = store;
   let cb = 1;
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
   window.__TAURI_INTERNALS__ = {
@@ -32,28 +37,14 @@ function backendScript(opened, initial) {
     unregisterCallback(id) { delete window["_" + id]; },
     convertFileSrc: (p) => p,
     async invoke(cmd, args = {}) {
+      if (cmd === "call") {
+        const r = await fetch("http://127.0.0.1:${port}/call", { method: "POST", body: JSON.stringify(args) });
+        const v = await r.json();
+        if ("error" in v) throw v.error;
+        return v.ok;
+      }
       switch (cmd) {
-        case "list_books": return BOOKS.map((b) => b.book);
-        case "open_book": {
-          const BOOK = BOOKS.find((b) => b.book.id === args.id);
-          if (!BOOK) throw "That book is no longer in the library.";
-          const last = store.positions.filter((p) => p.bookId === args.id).at(-1);
-          const book = { ...BOOK.book, ...(last ? { chapter: last.chapter, chapterChar: last.chapterChar, beforeChar: last.beforeChar, chapterProgress: last.chapterProgress, progress: last.progress } : {}) };
-          if (store.vertical !== null) book.vertical = store.vertical;
-          return { ...BOOK, book };
-        }
-        case "save_position": store.positions.push({ ...args.position, bookId: args.id }); return null;
-        case "set_book_vertical": store.vertical = args.vertical; return null;
-        case "list_notes": return store.notes.filter((n) => n.bookId === args.bookId);
-        case "add_note": { const n = { ...args.note, id: store.nextId++, createdAt: Date.now(), updatedAt: Date.now() }; store.notes.push(n); return n; }
-        case "update_note": { const n = store.notes.find((x) => x.id === args.id); n.text = args.text; return n; }
-        case "delete_note": store.notes = store.notes.filter((n) => n.id !== args.id); return null;
-        case "get_settings": return store.settings;
-        case "set_setting": store.settings[args.key] = args.value; return null;
-        case "take_launch_files": return [];
-        case "log_page": store.log.push(args.page); return null;
-        case "reading_log_path": return "C:\\\\Users\\\\you\\\\AppData\\\\Roaming\\\\Gromit Reader\\\\reading-log.sqlite";
-        case "hachidori_info": return { supported: true, prepared: true, id: "bcokjcgaanenchhkiaeccbenkjnmoaba", version: "0.5.0", link: true, status: { state: "linked", detail: "127.0.0.1:8771", host: "Chrome" } };
+        case "hachidori_info": return ${JSON.stringify(hachidori)};
         case "hachidori_start": return true;
         default: return null;
       }
@@ -63,28 +54,42 @@ function backendScript(opened, initial) {
 }
 
 /**
- * Starts Chromium with the stand-in backend. Pass one book as { bookJson, epub }
- * or several as books: [{ bookJson, epub }]; each book's JSON can be changed
- * with edit(json, index) first (to show progress in the library, say).
+ * Starts the dev server on a fresh data folder (or `dataDir`), imports `books`
+ * (file paths), and opens Chromium on it. `page.call(cmd, args)` reaches the
+ * backend directly, to set things up or check them.
  */
-export async function launch({ bookJson, epub, books, width = 1280, height = 860, initial, edit }) {
-  const list = books ?? [{ bookJson, epub }];
-  const opened = [];
-  const filesById = new Map();
-  for (const [i, b] of list.entries()) {
-    const json = JSON.parse(await fs.readFile(b.bookJson, "utf8"));
-    edit?.(json, i);
-    opened.push(json);
-    filesById.set(json.book.id, readZip(await fs.readFile(b.epub)));
+export async function launch({ books = [], width = 1280, height = 860, dataDir, hachidori } = {}) {
+  const build = spawnSync("cargo", ["build", "--quiet", "--features", "devserver", "--bin", "gromit-devserver"], {
+    cwd: path.join(root, "src-tauri"),
+    encoding: "utf8",
+  });
+  if (build.status !== 0) throw new Error(`building the dev server failed:\n${build.stderr}`);
+  const data = dataDir ?? (await fs.mkdtemp(path.join(os.tmpdir(), "gromit-data-")));
+  const port = await freePort();
+  const server = spawn(path.join(root, "src-tauri", "target", "debug", "gromit-devserver"), [data, String(port)], { stdio: "ignore" });
+  const base = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 100; i++) {
+    if (await fetch(`${base}/call`, { method: "POST", body: "{}" }).then(() => true, () => false)) break;
+    await sleep(100);
   }
+  const call = async (cmd, args = {}) => {
+    const v = await (await fetch(`${base}/call`, { method: "POST", body: JSON.stringify({ cmd, args }) })).json();
+    if ("error" in v) throw new Error(`${cmd}: ${v.error}`);
+    return v.ok;
+  };
+  if (books.length) {
+    const outcome = await call("import_books", { paths: books.map((b) => path.resolve(b)) });
+    if (outcome.errors.length) throw new Error(outcome.errors.join("\n"));
+  }
+
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), "gromit-chromium-"));
   const chrome = spawn("chromium", ["--headless=new", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--no-first-run", `--window-size=${width},${height}`, "about:blank"], { stdio: "ignore" });
-  let port;
-  for (let i = 0; i < 100 && !port; i++) {
+  let devtools;
+  for (let i = 0; i < 100 && !devtools; i++) {
     await sleep(100);
-    port = (await fs.readFile(path.join(profile, "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")[0];
+    devtools = (await fs.readFile(path.join(profile, "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")[0];
   }
-  const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const version = await (await fetch(`http://127.0.0.1:${devtools}/json/version`)).json();
   const ws = new WebSocket(version.webSocketDebuggerUrl);
   await new Promise((r) => ws.addEventListener("open", r, { once: true }));
   let nextId = 0;
@@ -106,12 +111,20 @@ export async function launch({ bookJson, epub, books, width = 1280, height = 860
     }
     if (msg.method === "Fetch.requestPaused") {
       const { requestId, request } = msg.params;
-      const [, bookId, inner] = decodeURIComponent(new URL(request.url).pathname).match(/^\/([^/]+)\/(.*)$/) ?? [];
-      const bytes = inner ? filesById.get(bookId)?.get(inner) : undefined;
-      const ext = (inner ?? "").split(".").pop().toLowerCase();
-      send("Fetch.fulfillRequest", bytes
-        ? { requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: MIME[ext] ?? "application/octet-stream" }, { name: "Access-Control-Allow-Origin", value: "*" }], body: bytes.toString("base64") }
-        : { requestId, responseCode: 404, responseHeaders: [{ name: "Access-Control-Allow-Origin", value: "*" }], body: "" }).catch(() => {});
+      const range = Object.entries(request.headers).find(([k]) => k.toLowerCase() === "range")?.[1];
+      const r = await fetch(`${base}/book${new URL(request.url).pathname}`, range ? { headers: { Range: range } } : {}).catch(() => null);
+      const body = r ? Buffer.from(await r.arrayBuffer()) : Buffer.alloc(0);
+      send("Fetch.fulfillRequest", {
+        requestId,
+        responseCode: r?.status ?? 502,
+        responseHeaders: [
+          { name: "Content-Type", value: r?.headers.get("content-type") ?? "text/plain" },
+          { name: "Access-Control-Allow-Origin", value: "*" },
+          { name: "Access-Control-Expose-Headers", value: "Content-Range" },
+          ...(r?.headers.get("content-range") ? [{ name: "Content-Range", value: r.headers.get("content-range") }] : []),
+        ],
+        body: body.toString("base64"),
+      }).catch(() => {});
     } else if (msg.method === "Runtime.consoleAPICalled") {
       consoleLines.push(`${msg.params.type}: ${msg.params.args.map((a) => a.value ?? a.description).join(" ")}`);
     } else if (msg.method === "Runtime.exceptionThrown") {
@@ -126,11 +139,14 @@ export async function launch({ bookJson, epub, books, width = 1280, height = 860
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   await send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0" });
   await send("Fetch.enable", { patterns: [{ urlPattern: "http://book.localhost/*", requestStage: "Request" }] });
-  await send("Page.addScriptToEvaluateOnNewDocument", { source: backendScript(opened, initial) });
+  await send("Page.addScriptToEvaluateOnNewDocument", {
+    source: pageScript(port, hachidori ?? { supported: true, prepared: true, id: "bcokjcgaanenchhkiaeccbenkjnmoaba", version: "0.5.0", link: true, status: { state: "linked", detail: "127.0.0.1:8771", host: "Chrome" } }),
+  });
 
   const page = {
-    opened: opened[0],
-    books: opened,
+    call,
+    dataDir: data,
+    books: await call("list_books"),
     console: consoleLines,
     send,
     async goto(url) {
@@ -160,8 +176,19 @@ export async function launch({ bookJson, epub, books, width = 1280, height = 860
     async click(selector) {
       const box = await page.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r && { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
       if (!box) throw new Error(`no ${selector}`);
-      for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 });
+      await page.clickAt(box.x, box.y);
+    },
+    async clickAt(x, y) {
+      for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
       await sleep(150);
+    },
+    async drag(from, to) {
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", clickCount: 1 });
+      for (let i = 1; i <= 8; i++) {
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x + ((to.x - from.x) * i) / 8, y: from.y + ((to.y - from.y) * i) / 8, button: "left", buttons: 1 });
+      }
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x, y: to.y, button: "left", clickCount: 1 });
+      await sleep(200);
     },
     async type(text) {
       await send("Input.insertText", { text });
@@ -177,8 +204,10 @@ export async function launch({ bookJson, epub, books, width = 1280, height = 860
     async close() {
       ws.close();
       chrome.kill();
+      server.kill();
       await sleep(300);
       await fs.rm(profile, { recursive: true, force: true });
+      if (!dataDir) await fs.rm(data, { recursive: true, force: true });
     },
   };
   return page;

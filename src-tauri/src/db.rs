@@ -50,6 +50,49 @@ CREATE TABLE settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL                 -- JSON
 );
+", "
+ALTER TABLE books ADD COLUMN format TEXT NOT NULL DEFAULT 'epub';  -- epub, comic (CBZ/ZIP of pages) or pdf
+ALTER TABLE books ADD COLUMN pages INTEGER NOT NULL DEFAULT 0;     -- page count, for comics and PDFs
+ALTER TABLE books ADD COLUMN finished_at INTEGER;                  -- unix ms, when the last page was reached
+CREATE TABLE notes_v2 (
+  id           INTEGER PRIMARY KEY,
+  book_id      TEXT NOT NULL REFERENCES books (id) ON DELETE CASCADE,
+  kind         TEXT NOT NULL CHECK (kind IN ('note', 'bookmark', 'highlight')),
+  chapter      INTEGER NOT NULL,
+  chapter_char INTEGER NOT NULL,      -- where the page started; for a highlight, where it starts
+  before_char  INTEGER NOT NULL DEFAULT 0,
+  end_char     INTEGER,               -- where a highlight ends
+  progress     REAL NOT NULL,
+  excerpt      TEXT NOT NULL DEFAULT '',
+  text         TEXT NOT NULL DEFAULT '',
+  quote        TEXT NOT NULL DEFAULT '',  -- the highlighted text
+  color        TEXT NOT NULL DEFAULT '',  -- a highlight's colour: yellow, green, blue or pink
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER NOT NULL
+);
+INSERT INTO notes_v2 (id, book_id, kind, chapter, chapter_char, before_char, progress, excerpt, text, created_at, updated_at)
+  SELECT id, book_id, kind, chapter, chapter_char, before_char, progress, excerpt, text, created_at, updated_at FROM notes;
+DROP TABLE notes;
+ALTER TABLE notes_v2 RENAME TO notes;
+CREATE INDEX notes_by_place ON notes (book_id, chapter, chapter_char);
+CREATE INDEX notes_by_time ON notes (created_at);
+CREATE TABLE device_positions (     -- where other devices are in a book, as last heard from the sync server
+  book_id    TEXT NOT NULL,
+  device     TEXT NOT NULL,
+  device_id  TEXT NOT NULL DEFAULT '',
+  percentage REAL NOT NULL,
+  progress   TEXT NOT NULL DEFAULT '',  -- KOReader xpointer
+  updated_at INTEGER NOT NULL,          -- unix ms, from the server
+  PRIMARY KEY (book_id, device)
+);
+CREATE TABLE ocr_pages (            -- text found on comic and scanned-PDF pages
+  book_id    TEXT NOT NULL,
+  page       INTEGER NOT NULL,
+  engine     TEXT NOT NULL,
+  data       TEXT NOT NULL,           -- JSON: { width, height, lines: [...] }
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (book_id, page)
+);
 "];
 
 const LOG_MIGRATIONS: &[&str] = &["
@@ -75,6 +118,9 @@ CREATE TABLE pages_read (
 );
 CREATE INDEX pages_read_by_book ON pages_read (book_id, ended_at);
 CREATE INDEX pages_read_by_time ON pages_read (ended_at);
+", "
+ALTER TABLE pages_read ADD COLUMN words INTEGER NOT NULL DEFAULT 0;      -- words, for languages written with spaces
+ALTER TABLE pages_read ADD COLUMN mode TEXT NOT NULL DEFAULT 'reader';  -- reader, vn or manga
 "];
 
 /// Databases made before migrations were counted (the first slice of the app)
@@ -164,6 +210,11 @@ pub struct Book {
     pub before_char: bool,
     pub chapter_progress: f64,
     pub progress: f64,
+    /// epub, comic or pdf.
+    pub format: String,
+    /// Page count, for comics and PDFs.
+    pub pages: i64,
+    pub finished_at: Option<i64>,
 }
 
 pub struct NewBook {
@@ -175,6 +226,8 @@ pub struct NewBook {
     pub vertical: bool,
     pub cover: Option<String>,
     pub spine_len: i64,
+    pub format: String,
+    pub pages: i64,
 }
 
 #[derive(Deserialize, Debug)]
@@ -198,6 +251,15 @@ pub struct PageRead {
     pub text: String,
     pub started_at: i64,
     pub ended_at: i64,
+    #[serde(default)]
+    pub words: i64,
+    /// reader, vn or manga.
+    #[serde(default = "reader_mode")]
+    pub mode: String,
+}
+
+fn reader_mode() -> String {
+    "reader".into()
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -209,9 +271,12 @@ pub struct Note {
     pub chapter: i64,
     pub chapter_char: i64,
     pub before_char: bool,
+    pub end_char: Option<i64>,
     pub progress: f64,
     pub excerpt: String,
     pub text: String,
+    pub quote: String,
+    pub color: String,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -225,10 +290,82 @@ pub struct NewNote {
     pub chapter_char: i64,
     #[serde(default)]
     pub before_char: bool,
+    #[serde(default)]
+    pub end_char: Option<i64>,
     pub progress: f64,
     pub excerpt: String,
     pub text: String,
+    #[serde(default)]
+    pub quote: String,
+    #[serde(default)]
+    pub color: String,
 }
+
+/// A note with its book, for lists across the library (Highlights).
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryNote {
+    #[serde(flatten)]
+    pub note: Note,
+    pub book_title: String,
+    pub book_language: String,
+    pub book_format: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicePosition {
+    pub book_id: String,
+    pub device: String,
+    pub device_id: String,
+    pub percentage: f64,
+    pub progress: String,
+    pub updated_at: i64,
+}
+
+/// Reading time and characters for one day and language.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DayStat {
+    /// Local date, YYYY-MM-DD.
+    pub day: String,
+    /// Primary language subtag: ja, en…
+    pub language: String,
+    pub seconds: i64,
+    pub chars: i64,
+    pub words: i64,
+}
+
+/// Reading totals for one book.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BookStat {
+    pub book_id: String,
+    pub title: String,
+    pub language: String,
+    pub seconds: i64,
+    pub chars: i64,
+    pub words: i64,
+    pub first_at: i64,
+    pub last_at: i64,
+    /// Reading sessions: runs of pages with gaps of five minutes or less.
+    pub sessions: i64,
+}
+
+/// Seconds read in a weekday and part of the day, for Matcha's insights.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeBucket {
+    /// 0 is Monday.
+    pub weekday: i64,
+    /// 0 morning (5–12), 1 afternoon (12–17), 2 evening (17–22), 3 night.
+    pub part: i64,
+    pub seconds: i64,
+}
+
+/// The reading-time rule shared by every statistic: pages shown for under 2 s
+/// were flicked past, and stays over 5 min are capped (the reader was away).
+const PAGE_SECONDS: &str = "(CASE WHEN duration_ms >= 2000 THEN MIN(duration_ms, 300000) ELSE 0 END) / 1000.0";
 
 pub struct Db {
     library: Mutex<Connection>,
@@ -237,7 +374,8 @@ pub struct Db {
 }
 
 const BOOK_COLUMNS: &str = "id, path, title, author, language, COALESCE(vertical_override, vertical), cover, \
-                            spine_len, added_at, last_opened_at, chapter, chapter_char, before_char, chapter_progress, progress";
+                            spine_len, added_at, last_opened_at, chapter, chapter_char, before_char, chapter_progress, progress, \
+                            format, pages, finished_at";
 
 fn book_from_row(row: &Row<'_>) -> rusqlite::Result<Book> {
     Ok(Book {
@@ -256,11 +394,14 @@ fn book_from_row(row: &Row<'_>) -> rusqlite::Result<Book> {
         before_char: row.get::<_, i64>(12)? != 0,
         chapter_progress: row.get(13)?,
         progress: row.get(14)?,
+        format: row.get(15)?,
+        pages: row.get(16)?,
+        finished_at: row.get(17)?,
     })
 }
 
 const NOTE_COLUMNS: &str =
-    "id, book_id, kind, chapter, chapter_char, before_char, progress, excerpt, text, created_at, updated_at";
+    "id, book_id, kind, chapter, chapter_char, before_char, end_char, progress, excerpt, text, quote, color, created_at, updated_at";
 
 fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
     Ok(Note {
@@ -270,11 +411,14 @@ fn note_from_row(row: &Row<'_>) -> rusqlite::Result<Note> {
         chapter: row.get(3)?,
         chapter_char: row.get(4)?,
         before_char: row.get::<_, i64>(5)? != 0,
-        progress: row.get(6)?,
-        excerpt: row.get(7)?,
-        text: row.get(8)?,
-        created_at: row.get(9)?,
-        updated_at: row.get(10)?,
+        end_char: row.get(6)?,
+        progress: row.get(7)?,
+        excerpt: row.get(8)?,
+        text: row.get(9)?,
+        quote: row.get(10)?,
+        color: row.get(11)?,
+        created_at: row.get(12)?,
+        updated_at: row.get(13)?,
     })
 }
 
@@ -297,12 +441,13 @@ impl Db {
 
     pub fn upsert_book(&self, b: &NewBook) -> Result<Book> {
         self.library()?.execute(
-            "INSERT INTO books (id, path, title, author, language, vertical, cover, spine_len, added_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "INSERT INTO books (id, path, title, author, language, vertical, cover, spine_len, added_at, format, pages)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(id) DO UPDATE SET
                path = excluded.path, title = excluded.title, author = excluded.author,
                language = excluded.language, vertical = excluded.vertical,
-               cover = excluded.cover, spine_len = excluded.spine_len",
+               cover = excluded.cover, spine_len = excluded.spine_len, format = excluded.format,
+               pages = MAX(pages, excluded.pages)",
             params![
                 b.id,
                 b.path,
@@ -312,7 +457,9 @@ impl Db {
                 b.vertical as i64,
                 b.cover,
                 b.spine_len,
-                now_ms()
+                now_ms(),
+                b.format,
+                b.pages
             ],
         )?;
         self.book(&b.id)?
@@ -383,15 +530,32 @@ impl Db {
     }
 
     pub fn add_note(&self, n: &NewNote) -> Result<Note> {
-        if n.kind != "note" && n.kind != "bookmark" {
+        if !matches!(n.kind.as_str(), "note" | "bookmark" | "highlight") {
             return Err(anyhow!("unknown kind of note: {}", n.kind));
+        }
+        if n.kind == "highlight" && !matches!(n.color.as_str(), "yellow" | "green" | "blue" | "pink") {
+            return Err(anyhow!("unknown highlight colour: {}", n.color));
         }
         let conn = self.library()?;
         let now = now_ms();
         conn.execute(
-            "INSERT INTO notes (book_id, kind, chapter, chapter_char, before_char, progress, excerpt, text, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
-            params![n.book_id, n.kind, n.chapter, n.chapter_char, n.before_char as i64, n.progress, n.excerpt, n.text, now],
+            "INSERT INTO notes (book_id, kind, chapter, chapter_char, before_char, end_char, progress, excerpt, text,
+                                quote, color, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+            params![
+                n.book_id,
+                n.kind,
+                n.chapter,
+                n.chapter_char,
+                n.before_char as i64,
+                n.end_char,
+                n.progress,
+                n.excerpt,
+                n.text,
+                n.quote,
+                n.color,
+                now
+            ],
         )?;
         Self::note(&conn, conn.last_insert_rowid())
     }
@@ -403,6 +567,242 @@ impl Db {
             params![id, text, now_ms()],
         )?;
         Self::note(&conn, id)
+    }
+
+    /// Changes a highlight's colour.
+    pub fn recolor_note(&self, id: i64, color: &str) -> Result<Note> {
+        if !matches!(color, "yellow" | "green" | "blue" | "pink") {
+            return Err(anyhow!("unknown highlight colour: {color}"));
+        }
+        let conn = self.library()?;
+        conn.execute(
+            "UPDATE notes SET color = ?2, updated_at = ?3 WHERE id = ?1 AND kind = 'highlight'",
+            params![id, color, now_ms()],
+        )?;
+        Self::note(&conn, id)
+    }
+
+    /// Notes of the given kinds across the library, newest first.
+    pub fn library_notes(&self, kinds: &[&str]) -> Result<Vec<LibraryNote>> {
+        let conn = self.library()?;
+        let columns = NOTE_COLUMNS
+            .split(", ")
+            .map(|c| format!("n.{c}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let marks = kinds.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+        let sql = format!(
+            "SELECT {columns}, b.title, b.language, b.format FROM notes n JOIN books b ON b.id = n.book_id
+             WHERE n.kind IN ({marks}) ORDER BY n.created_at DESC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(kinds.iter()), |row| {
+                Ok(LibraryNote {
+                    note: note_from_row(row)?,
+                    book_title: row.get(14)?,
+                    book_language: row.get(15)?,
+                    book_format: row.get(16)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn set_pages(&self, id: &str, pages: i64) -> Result<()> {
+        self.library()?
+            .execute("UPDATE books SET pages = ?2 WHERE id = ?1", params![id, pages])?;
+        Ok(())
+    }
+
+    /// Marks a book finished (now) or not; marking it finished again keeps the first date.
+    pub fn set_finished(&self, id: &str, finished: bool) -> Result<()> {
+        let conn = self.library()?;
+        if finished {
+            conn.execute(
+                "UPDATE books SET finished_at = COALESCE(finished_at, ?2) WHERE id = ?1",
+                params![id, now_ms()],
+            )?;
+        } else {
+            conn.execute("UPDATE books SET finished_at = NULL WHERE id = ?1", params![id])?;
+        }
+        Ok(())
+    }
+
+    pub fn remove_book(&self, id: &str) -> Result<()> {
+        let conn = self.library()?;
+        conn.execute("DELETE FROM notes WHERE book_id = ?1", params![id])?;
+        conn.execute("DELETE FROM device_positions WHERE book_id = ?1", params![id])?;
+        conn.execute("DELETE FROM ocr_pages WHERE book_id = ?1", params![id])?;
+        conn.execute("DELETE FROM books WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn save_device_position(&self, p: &DevicePosition) -> Result<()> {
+        self.library()?.execute(
+            "INSERT INTO device_positions (book_id, device, device_id, percentage, progress, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(book_id, device) DO UPDATE SET device_id = excluded.device_id,
+               percentage = excluded.percentage, progress = excluded.progress, updated_at = excluded.updated_at
+             WHERE excluded.updated_at >= device_positions.updated_at",
+            params![p.book_id, p.device, p.device_id, p.percentage, p.progress, p.updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn device_positions(&self) -> Result<Vec<DevicePosition>> {
+        let conn = self.library()?;
+        let mut stmt = conn.prepare(
+            "SELECT book_id, device, device_id, percentage, progress, updated_at FROM device_positions
+             ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(DevicePosition {
+                    book_id: r.get(0)?,
+                    device: r.get(1)?,
+                    device_id: r.get(2)?,
+                    percentage: r.get(3)?,
+                    progress: r.get(4)?,
+                    updated_at: r.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn ocr_page(&self, book_id: &str, page: i64) -> Result<Option<String>> {
+        Ok(self
+            .library()?
+            .query_row(
+                "SELECT data FROM ocr_pages WHERE book_id = ?1 AND page = ?2",
+                params![book_id, page],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn save_ocr_page(&self, book_id: &str, page: i64, engine: &str, data: &str) -> Result<()> {
+        self.library()?.execute(
+            "INSERT OR REPLACE INTO ocr_pages (book_id, page, engine, data, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![book_id, page, engine, data, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn ocr_page_count(&self, book_id: &str) -> Result<i64> {
+        Ok(self.library()?.query_row(
+            "SELECT COUNT(*) FROM ocr_pages WHERE book_id = ?1",
+            params![book_id],
+            |r| r.get(0),
+        )?)
+    }
+
+    fn log(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.log.lock().map_err(|_| anyhow!("the reading log is unavailable"))
+    }
+
+    /// Reading per local day and language. `tz_offset_min` is minutes east of UTC.
+    pub fn daily_stats(&self, tz_offset_min: i64) -> Result<Vec<DayStat>> {
+        let conn = self.log()?;
+        let sql = format!(
+            "SELECT date(started_at / 1000 + ?1 * 60, 'unixepoch') AS day,
+                    lower(substr(language, 1, instr(language || '-', '-') - 1)) AS lang,
+                    CAST(SUM({PAGE_SECONDS}) AS INTEGER), SUM(chars), SUM(words)
+             FROM pages_read GROUP BY day, lang ORDER BY day"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map(params![tz_offset_min], |r| {
+                Ok(DayStat {
+                    day: r.get(0)?,
+                    language: r.get(1)?,
+                    seconds: r.get(2)?,
+                    chars: r.get(3)?,
+                    words: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Reading totals per book, most recently read first.
+    pub fn book_stats(&self) -> Result<Vec<BookStat>> {
+        let conn = self.log()?;
+        let sql = format!(
+            "SELECT book_id, MAX(book_title), lower(substr(MAX(language), 1, instr(MAX(language) || '-', '-') - 1)),
+                    CAST(SUM({PAGE_SECONDS}) AS INTEGER), SUM(chars), SUM(words), MIN(started_at), MAX(ended_at),
+                    SUM(new_session)
+             FROM (SELECT *, CASE WHEN started_at - LAG(ended_at) OVER (PARTITION BY book_id ORDER BY started_at)
+                                       <= 300000 THEN 0 ELSE 1 END AS new_session
+                   FROM pages_read)
+             GROUP BY book_id ORDER BY MAX(ended_at) DESC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(BookStat {
+                    book_id: r.get(0)?,
+                    title: r.get(1)?,
+                    language: r.get(2)?,
+                    seconds: r.get(3)?,
+                    chars: r.get(4)?,
+                    words: r.get(5)?,
+                    first_at: r.get(6)?,
+                    last_at: r.get(7)?,
+                    sessions: r.get(8)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Seconds read per book and local day: (book_id, YYYY-MM-DD, weekday with 0 Monday, seconds).
+    pub fn book_days(&self, tz_offset_min: i64) -> Result<Vec<(String, String, i64, i64)>> {
+        let conn = self.log()?;
+        let sql = format!(
+            "SELECT book_id, date(started_at / 1000 + ?1 * 60, 'unixepoch') AS day,
+                    (CAST(strftime('%w', started_at / 1000 + ?1 * 60, 'unixepoch') AS INTEGER) + 6) % 7,
+                    CAST(SUM({PAGE_SECONDS}) AS INTEGER)
+             FROM pages_read GROUP BY book_id, day ORDER BY day"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map(params![tz_offset_min], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn set_cover(&self, id: &str, cover: &str) -> Result<()> {
+        self.library()?
+            .execute("UPDATE books SET cover = ?2 WHERE id = ?1", params![id, cover])?;
+        Ok(())
+    }
+
+    /// Seconds read per weekday and part of the day, in local time.
+    pub fn time_buckets(&self, tz_offset_min: i64) -> Result<Vec<TimeBucket>> {
+        let conn = self.log()?;
+        let sql = format!(
+            "SELECT (CAST(strftime('%w', t, 'unixepoch') AS INTEGER) + 6) % 7 AS weekday,
+                    CASE WHEN CAST(strftime('%H', t, 'unixepoch') AS INTEGER) BETWEEN 5 AND 11 THEN 0
+                         WHEN CAST(strftime('%H', t, 'unixepoch') AS INTEGER) BETWEEN 12 AND 16 THEN 1
+                         WHEN CAST(strftime('%H', t, 'unixepoch') AS INTEGER) BETWEEN 17 AND 21 THEN 2
+                         ELSE 3 END AS part,
+                    CAST(SUM(s) AS INTEGER)
+             FROM (SELECT started_at / 1000 + ?1 * 60 AS t, {PAGE_SECONDS} AS s FROM pages_read)
+             GROUP BY weekday, part"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map(params![tz_offset_min], |r| {
+                Ok(TimeBucket {
+                    weekday: r.get(0)?,
+                    part: r.get(1)?,
+                    seconds: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     pub fn delete_note(&self, id: i64) -> Result<()> {
@@ -470,8 +870,8 @@ impl Db {
         let conn = self.log.lock().map_err(|_| anyhow!("the reading log is unavailable"))?;
         conn.execute(
             "INSERT INTO pages_read (book_id, book_title, book_author, book_path, language, chapter, page,
-                                     pages_in_chapter, chars, text, started_at, ended_at, duration_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                     pages_in_chapter, chars, text, started_at, ended_at, duration_ms, words, mode)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 book.id,
                 book.title,
@@ -485,7 +885,9 @@ impl Db {
                 page.text,
                 page.started_at,
                 page.ended_at,
-                (page.ended_at - page.started_at).max(0)
+                (page.ended_at - page.started_at).max(0),
+                page.words,
+                page.mode
             ],
         )?;
         Ok(())
@@ -512,6 +914,8 @@ mod tests {
             vertical: true,
             cover: None,
             spine_len: 3,
+            format: "epub".into(),
+            pages: 0,
         })
         .unwrap()
     }
@@ -571,6 +975,9 @@ mod tests {
             chapter: 3,
             chapter_char: 0,
             before_char: false,
+            end_char: None,
+            quote: String::new(),
+            color: String::new(),
             progress: 0.1,
             excerpt: String::new(),
             text: "still works".into(),
@@ -580,6 +987,65 @@ mod tests {
         // And it opens again as an ordinary migrated database.
         let db = Db::open(&dir).unwrap();
         assert_eq!(db.notes("old").unwrap().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn highlights_and_statistics() {
+        let dir = temp_dir("stats");
+        let db = Db::open(&dir).unwrap();
+        let book = sample_book(&db);
+        let hl = db
+            .add_note(&NewNote {
+                book_id: book.id.clone(),
+                kind: "highlight".into(),
+                chapter: 1,
+                chapter_char: 10,
+                before_char: false,
+                end_char: Some(18),
+                progress: 0.2,
+                excerpt: String::new(),
+                text: String::new(),
+                quote: "名前はまだ無い".into(),
+                color: "yellow".into(),
+            })
+            .unwrap();
+        assert_eq!((hl.end_char, hl.quote.as_str(), hl.color.as_str()), (Some(18), "名前はまだ無い", "yellow"));
+        assert_eq!(db.recolor_note(hl.id, "blue").unwrap().color, "blue");
+        assert!(db.recolor_note(hl.id, "purple").is_err());
+        let all = db.library_notes(&["highlight"]).unwrap();
+        assert_eq!((all.len(), all[0].book_title.as_str()), (1, "吾輩は猫である"));
+
+        // Two days of reading in UTC+9: 23:30 and 00:30 local fall on different days.
+        let at = |iso_utc_ms: i64, secs: i64, chars: i64| PageRead {
+            book_id: book.id.clone(),
+            chapter: 0,
+            page: 0,
+            pages_in_chapter: 1,
+            chars,
+            text: String::new(),
+            started_at: iso_utc_ms,
+            ended_at: iso_utc_ms + secs * 1000,
+            words: 0,
+            mode: "reader".into(),
+        };
+        // 2026-11-06 14:30 UTC = 23:30 JST; 15:30 UTC = 00:30 JST on the 7th.
+        let base = 1_793_975_400_000;
+        db.log_page(&at(base, 120, 400)).unwrap();
+        db.log_page(&at(base + 3_600_000, 400, 900)).unwrap(); // capped at 300 s
+        db.log_page(&at(base + 3_700_000, 1, 50)).unwrap(); // flicked past: no time
+        let days = db.daily_stats(9 * 60).unwrap();
+        assert_eq!(
+            days.iter().map(|d| (d.day.as_str(), d.seconds, d.chars)).collect::<Vec<_>>(),
+            [("2026-11-06", 120, 400), ("2026-11-07", 300, 950)]
+        );
+        assert_eq!(days[0].language, "ja");
+        let books = db.book_stats().unwrap();
+        // Two sessions: the hour-long gap starts a new one.
+        assert_eq!((books[0].seconds, books[0].chars, books[0].sessions), (420, 1350, 2));
+        let buckets = db.time_buckets(9 * 60).unwrap();
+        assert_eq!(buckets.iter().map(|b| b.seconds).sum::<i64>(), 420);
+        assert!(buckets.iter().all(|b| b.part == 3)); // 23:30 and 00:30 are night
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -612,6 +1078,9 @@ mod tests {
                 chapter: 1,
                 chapter_char: 40,
                 before_char: false,
+                end_char: None,
+                quote: String::new(),
+                color: String::new(),
                 progress: 0.3,
                 excerpt: "名前はまだ無い".into(),
                 text: "吾輩 is a pompous I".into(),
@@ -623,6 +1092,9 @@ mod tests {
             chapter: 0,
             chapter_char: 0,
             before_char: false,
+            end_char: None,
+            quote: String::new(),
+            color: String::new(),
             progress: 0.0,
             excerpt: String::new(),
             text: String::new(),
@@ -640,6 +1112,9 @@ mod tests {
                 chapter: 0,
                 chapter_char: 0,
                 before_char: false,
+                end_char: None,
+                quote: String::new(),
+                color: String::new(),
                 progress: 0.0,
                 excerpt: String::new(),
                 text: String::new(),
@@ -659,6 +1134,8 @@ mod tests {
                 text: String::new(),
                 started_at: i * 60_000,
                 ended_at: i * 60_000 + 60_000,
+                words: 0,
+                mode: "reader".into(),
             })
             .unwrap();
         }
