@@ -353,8 +353,10 @@ try {
   await shot("2-manga-ocr");
 
   // The mokuro.moe catalog.
-  const series = await call("moe_library").catch((e) => String(e));
-  check("mokuro.moe catalog loads", Array.isArray(series) && series.length > 100, Array.isArray(series) ? `${series.length} series` : series, false);
+  // { series, fetchedAt }: the catalog as fetched, or from the cache.
+  const library = await call("moe_library").catch((e) => String(e));
+  const series = library?.series;
+  check("mokuro.moe catalog loads", Array.isArray(series) && series.length > 100, Array.isArray(series) ? `${series.length} series` : String(library).slice(0, 200), false);
   await go("/mokuro");
   await until(() => main.evaluate(`document.querySelectorAll(".series").length > 0`), 30_000);
   await sleep(3000);
