@@ -84,6 +84,18 @@
         "displayLanguageSelector": true,
         "installMode": "currentUser"
       }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNFMzA3RjEyNzM0RUEyQUUKUldTdW9rNXpFbjh3UG8vd3JKcVg4VXU1VEpGSU55OXJETG1mV3IrK2g2ZWJqZ1hQTXRIL3MzM0UK",
+      "endpoints": [
+        "https://github.com/bee-san/gromit-reader/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

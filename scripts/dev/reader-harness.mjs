@@ -52,6 +52,8 @@ function pageScript(port, hachidori) {
         // Events: page.emit() calls the handler a page registered.
         case "plugin:event|listen": (window.__listeners ??= {})[args.event] = args.handler; return args.handler;
         case "relay_status": return "Running";
+        case "plugin:app|version": return "0.1.0";
+        case "plugin:updater|check": return null;
         default: return null;
       }
     },

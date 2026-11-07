@@ -73,7 +73,9 @@ npm run prepare:hachidori   # Windows: puts Hachidori into the app
 npm run tauri dev
 ```
 
-`npm run release` builds the Windows installer, with Hachidori bundled and `.epub` and `.cbz` files opening in Gromit Reader.
+`npm run release` builds the Windows installer, with Hachidori bundled and `.epub`, `.cbz` and `.mokuro` files opening in Gromit Reader.
+
+**Releases:** pushing a tag such as `v0.2.0` builds the installer in GitHub Actions (`.github/workflows/release.yml`) and makes a draft release. Publishing the release offers it to every copy of Gromit: Settings → About & updates checks GitHub Releases, and the app does too a few seconds after starting. Updates are signed; the workflow needs the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets, and the app can only reach releases that are public.
 
 **Dictionary pop-ups** use the Hachidori in your browser:
 

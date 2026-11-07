@@ -4,6 +4,7 @@
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
   import { api, type OcrStatus } from "$lib/api";
   import { ensureOcrModel, downloadPercent } from "$lib/manga/ocrModel";
+  import { updates, checkForUpdates, installUpdate, loadVersion } from "$lib/updates.svelte";
   import { strings, i18n, ago } from "$lib/i18n.svelte";
   import { settings, setSetting, reloadSettings, type Settings } from "$lib/settings.svelte";
   import { status, refreshAnki, refreshHachidori, refreshDevices, syncNow, syncConfigured, deviceSummaries, hachidoriTone } from "$lib/status.svelte";
@@ -123,6 +124,18 @@
       speed: "Auto-advance speed",
       cpm: (n: number) => `${n} chars/min`,
       countVn: "Count VN reading in Insights",
+      // About
+      about: "About & updates",
+      version: (v: string) => `Gromit Reader ${v}`,
+      checkNow: "Check for updates",
+      checking: "Checking…",
+      newest: "You have the newest version",
+      updateReady: (v: string) => `Version ${v} is ready`,
+      install: "Install and restart",
+      installing: (pct: number) => `Downloading · ${pct}%`,
+      updateFailed: "Couldn't check for updates",
+      autoCheck: "Check when Gromit starts",
+      autoCheckSub: "New versions come from GitHub Releases and are checked against Gromit's signing key",
       // Tidepool
       tidepoolSub: "Let Tidepool see what you're reading",
       windowTitle: "Put the book title in the window name",
@@ -233,6 +246,17 @@
       speed: "自動送りの速さ",
       cpm: (n: number) => `毎分${n}字`,
       countVn: "VNモードの読書を記録に含める",
+      about: "バージョンと更新",
+      version: (v: string) => `Gromit Reader ${v}`,
+      checkNow: "更新を確認",
+      checking: "確認中…",
+      newest: "最新バージョンです",
+      updateReady: (v: string) => `バージョン${v}を利用できます`,
+      install: "インストールして再起動",
+      installing: (pct: number) => `ダウンロード中 · ${pct}%`,
+      updateFailed: "更新を確認できませんでした",
+      autoCheck: "起動時に確認する",
+      autoCheckSub: "新しいバージョンはGitHub Releasesから取得し、Gromitの署名鍵で検証します",
       tidepoolSub: "読んでいる本をTidepoolに伝えます",
       windowTitle: "ウィンドウ名に本のタイトルを入れる",
       windowTitleSub: "例:「吾輩は猫である — Gromit Reader」",
@@ -303,6 +327,7 @@
   }
 
   onMount(() => {
+    loadVersion();
     setDocumentTitle("");
     refreshHachidori();
     refreshAnki();
@@ -545,6 +570,29 @@
           <label class="field grow">{t.s.logFile}<input readonly value={logPath} /></label>
           <button type="button" class="gel toggle browse" disabled={!logPath} onclick={() => revealItemInDir(logPath).catch(() => {})}><Icon name="folder" size={16} />{t.s.show}</button>
         </div>
+      </Section>
+
+      <Section id="s-about" title={t.s.about} color="silver" icon="download">
+        <div class="banner" class:warn={!!updates.error}>
+          <Icon name={updates.available ? "download" : updates.error ? "eye" : "check"} size={18} stroke={updates.error ? "#a06d00" : "#2a8c10"} />
+          <span>
+            <b>{t.s.version(updates.current || "…")}</b>
+            <small>
+              {#if updates.installing}{t.s.installing(Math.round(updates.progress * 100))}
+              {:else if updates.checking}{t.s.checking}
+              {:else if updates.available}{t.s.updateReady(updates.available.version)}
+              {:else if updates.error}{t.s.updateFailed} · {updates.error}
+              {:else if updates.checkedAt}{t.s.newest}{/if}
+            </small>
+          </span>
+          {#if updates.available}
+            <button type="button" class="gel green small" disabled={updates.installing} onclick={installUpdate}>{t.s.install}</button>
+          {:else}
+            <button type="button" class="gel small" disabled={updates.checking} onclick={checkForUpdates}>{t.s.checkNow}</button>
+          {/if}
+        </div>
+        {#if updates.available?.notes}<p class="hint notes">{updates.available.notes}</p>{/if}
+        <Switch checked={settings["updates.check"]} label={t.s.autoCheck} sub={t.s.autoCheckSub} onchange={set("updates.check")} />
       </Section>
     </div>
   </div>

@@ -12,6 +12,14 @@
   import { i18n } from "$lib/i18n.svelte";
   import { loadSettings } from "$lib/settings.svelte";
   import { refreshHachidori } from "$lib/status.svelte";
+  import { settings } from "$lib/settings.svelte";
+  import { updates, checkForUpdates, installUpdate } from "$lib/updates.svelte";
+  import { strings } from "$lib/i18n.svelte";
+
+  const u = strings({
+    en: { ready: (v: string) => `Gromit Reader ${v} is ready`, install: "Install and restart", later: "Later", downloading: (p: number) => `Downloading · ${p}%` },
+    ja: { ready: (v: string) => `Gromit Reader ${v}を利用できます`, install: "インストールして再起動", later: "後で", downloading: (p: number) => `ダウンロード中 · ${p}%` },
+  });
 
   let { children } = $props();
   let ready = $state(false);
@@ -54,7 +62,11 @@
   onMount(() => {
     // Start Hachidori's engine once this page is up: by then WebView2 has
     // loaded the extension, so its page can open.
-    loadSettings().finally(() => (ready = true));
+    loadSettings().finally(() => {
+      ready = true;
+      // A quiet look for a new version, a few seconds after starting.
+      if (settings["updates.check"]) setTimeout(checkForUpdates, 5000);
+    });
     const timer = setTimeout(() => {
       api
         .hachidoriStart()
@@ -84,6 +96,17 @@
   {#if !ui.focus}
     <TitleBar />
   {/if}
+  {#if updates.available && !updates.dismissed && !ui.focus}
+    <div class="update" role="status">
+      <b>{u.s.ready(updates.available.version)}</b>
+      {#if updates.installing}
+        <span>{u.s.downloading(Math.round(updates.progress * 100))}</span>
+      {:else}
+        <button type="button" class="gel green small" onclick={installUpdate}>{u.s.install}</button>
+        <button type="button" class="gel small" onclick={() => (updates.dismissed = true)}>{u.s.later}</button>
+      {/if}
+    </div>
+  {/if}
   <main>{#if ready}{@render children()}{/if}</main>
 </div>
 
@@ -94,6 +117,21 @@
     display: flex;
     flex-direction: column;
     height: 100vh;
+  }
+  .update {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 10px 16px 0;
+    padding: 8px 10px 8px 16px;
+    border-radius: 14px;
+    background: linear-gradient(180deg, rgba(240, 255, 225, 0.95), rgba(214, 245, 190, 0.9));
+    border: 1px solid #8fd05a;
+    box-shadow: 0 8px 20px rgba(47, 138, 18, 0.18);
+    color: #1d4d0b;
+  }
+  .update b {
+    margin-right: auto;
   }
   main {
     position: relative;

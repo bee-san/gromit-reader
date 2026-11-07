@@ -38,6 +38,8 @@ const DEFAULTS = {
   /** Auto-advance, in characters per minute. */
   "vn.speed": 450,
   "vn.countInInsights": true,
+  /** Look for a new version on GitHub when Gromit starts. */
+  "updates.check": true,
   /** Put the book title in the window name, for Tidepool's window rules. */
   "tidepool.windowTitle": true,
   /** Record every page read in reading-log.sqlite. */

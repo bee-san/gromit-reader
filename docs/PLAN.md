@@ -23,6 +23,7 @@ The app is built on **Tauri 2**: a Rust core with a Svelte 5 + TypeScript UI run
 | Tidepool | The window title is set to "<book> — Gromit Reader", and every page read goes to `reading-log.sqlite` | GSM's database, which Tidepool already reads |
 | Claude explanations | Runs the user's `claude -p … --output-format json`, so it uses their Claude Code login | — |
 | Installer | Tauri NSIS `setup.exe`: per-user, English and Japanese, `.epub`/`.cbz`/`.mokuro` associations | — |
+| Updates | The updater plugin, reading `latest.json` from GitHub Releases; built and signed by `.github/workflows/release.yml` on a `v*` tag | — |
 
 ## Decisions
 
@@ -129,8 +130,14 @@ The backend (`src-tauri/src/`):
 ## Next
 
 - **Tidepool:** the Gromit reader module described above, in Tidepool.
-- **Updates:** the updater plugin needs a signing key and a place to host releases.
 - **A "mined" count** in the session card, which needs a signal from Hachidori.
+
+## Releases
+
+- A `v*` tag builds the installer on a Windows runner (Rust tests first), signs the updater files and makes a **draft** release with the installer, its `.sig` and `latest.json`. Run by hand, the workflow only builds and keeps the installer as an artifact.
+- The signing key's public half is `plugins.updater.pubkey` in `tauri.conf.json`; the private key and its password are the repo secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (kept locally in `~/.tauri/gromit-reader.key*`, never in the repo).
+- The updater fetches `https://github.com/bee-san/gromit-reader/releases/latest/download/latest.json`, which needs no sign-in only when the release is public: while the repo is private, update checks fail politely in Settings and the startup check stays quiet.
+- To release: bump `version` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, tag `vX.Y.Z`, push the tag, check the draft, publish.
 
 ## Open questions
 
