@@ -125,6 +125,7 @@ The backend (`src-tauri/src/`):
   - `PUT /api/v1/stats/global`: 20 days per request; `streak` is the all-time longest; `sessions` is 0 (counted per book only); time of day in Matcha's parts, 6–12, 12–18, 18–24, 0–6.
   - Days go from the last one sent (sent again, as its minutes grow), all of them the first time. Gromit keeps that marker in `sync.insightsSent` and clears it on sign-in.
   - Each upload is a per-device snapshot under Gromit's own `device_id`.
+  - A plain KOReader sync server answers 404 to these; Gromit then sends no reading time and reports no error (Matcha sends none to its "KoSync" server type either).
 
 ## Still to check on Windows
 

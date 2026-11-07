@@ -1174,7 +1174,8 @@ impl Backend {
             daily: per_day.into_iter().collect(),
         };
         let sent: String = self.db.setting(INSIGHTS_SENT)?.and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
-        if let Some(last) = sync::put_insights(account, &insights, &global, &sent)? {
+        // A server that keeps no reading time (plain KOReader sync) isn't an error: positions still sync.
+        if let sync::Insights::Sent(Some(last)) = sync::put_insights(account, &insights, &global, &sent)? {
             self.db.set_setting(INSIGHTS_SENT, &json!(last))?;
         }
         Ok(())
