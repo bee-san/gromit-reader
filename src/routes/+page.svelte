@@ -3,11 +3,23 @@
   import { goto } from "$app/navigation";
   import { open } from "@tauri-apps/plugin-dialog";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { api, bookUrl, type Book, type BookStat, type DevicePosition, type LibraryNote, type ReadingStats } from "$lib/api";
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import {
+    api,
+    bookUrl,
+    jitenCover,
+    type Book,
+    type BookStat,
+    type DevicePosition,
+    type LibraryNote,
+    type ReadingStats,
+    type Suggestion,
+    type Suggestions,
+  } from "$lib/api";
   import { readHref, primaryLanguage } from "$lib/books";
   import { roughly } from "$lib/format";
   import { tr } from "$lib/i18n.svelte";
-  import { loadSettings, settings } from "$lib/settings.svelte";
+  import { loadSettings, settings, setSetting } from "$lib/settings.svelte";
   import { status, refreshDevices, syncConfigured } from "$lib/status.svelte";
   import { secondsByDay, streak, weekSeconds, minutes, dayKey } from "$lib/stats";
   import { ui, setDocumentTitle } from "$lib/ui.svelte";
@@ -28,6 +40,13 @@
   let shelf = $state<Shelf>("all");
   let brokenCovers = $state<Record<string, boolean>>({});
   let menuFor = $state<string | null>(null);
+  let suggested = $state<Suggestions | null>(null);
+  let morePicks = $state(false);
+  let brokenPickCovers = $state<Record<number, boolean>>({});
+  /** Counts requests for suggestions, so an older answer can't replace a newer one. */
+  let suggestionRun = 0;
+  /** Suggestions shown before "more". */
+  const PICKS_SHOWN = 6;
 
   const bookStats = $derived(new Map<string, BookStat>(stats.books.map((b) => [b.bookId, b])));
   const devicesByBook = $derived.by(() => {
@@ -74,6 +93,9 @@
       }
     });
   });
+
+  const picks = $derived(suggested?.suggestions ?? []);
+  const shownPicks = $derived(morePicks ? picks : picks.slice(0, PICKS_SHOWN));
 
   const shelves: { id: Shelf; label: () => string }[] = [
     { id: "all", label: () => tr.s.shelfAll },
@@ -131,6 +153,60 @@
     }
     api.readingStats().then((s) => (stats = s)).catch(() => {});
     api.libraryNotes(["highlight"]).then((h) => (highlights = h)).catch(() => {});
+    loadSuggestions();
+  }
+
+  /** Japanese novels to try next, from jiten.moe. Quick once its answers are kept on disk. */
+  async function loadSuggestions() {
+    const run = ++suggestionRun;
+    await loadSettings();
+    if (!settings["suggest.books"]) {
+      suggested = null;
+      return;
+    }
+    try {
+      const s = await api.suggestions();
+      if (run === suggestionRun) suggested = s;
+    } catch (e) {
+      console.error("suggestions:", e);
+    }
+  }
+
+  /** How a suggestion compares in difficulty with a book read, by name unless it's the book it's like. */
+  function compared(s: Suggestion): { text: string; tone: "easier" | "same" | "harder" } | null {
+    const ref = s.reference;
+    if (!ref || ref.difficulty == null || s.difficulty == null) return null;
+    const named = ref.bookId !== s.because.bookId;
+    const d = s.difficulty - ref.difficulty;
+    if (d <= -0.2) return { text: named ? tr.s.easier(ref.title) : tr.s.easierPlain, tone: "easier" };
+    if (d < 0.2) return { text: named ? tr.s.aboutLike(ref.title) : tr.s.sameLevel, tone: "same" };
+    if (d < 0.5) return { text: named ? tr.s.bitHarder(ref.title) : tr.s.bitHarderPlain, tone: "harder" };
+    return { text: named ? tr.s.harder(ref.title) : tr.s.harderPlain, tone: "harder" };
+  }
+
+  /** "About 6 h at your pace", from the reader's speed in Japanese books. */
+  function timeAtPace(s: Suggestion): string | null {
+    const speed = suggested?.charsPerHour;
+    return speed && s.chars > 0 ? tr.s.atPace((s.chars / speed) * 3_600_000) : null;
+  }
+
+  async function hideSuggestion(s: Suggestion) {
+    if (suggested) suggested = { ...suggested, suggestions: suggested.suggestions.filter((x) => x.deckId !== s.deckId) };
+    await setSetting("suggest.hidden", [...settings["suggest.hidden"], s.deckId]);
+    loadSuggestions();
+  }
+
+  /** Whether suggestions can start from a book: a Japanese EPUB (see is_japanese_book in backend.rs). */
+  function suggestsFrom(b: Book): boolean {
+    const lang = primaryLanguage(b.language);
+    return settings["suggest.books"] && b.format === "epub" && (lang === "ja" || (!lang && b.vertical));
+  }
+
+  async function toggleSuggestFrom(b: Book) {
+    menuFor = null;
+    const ids = settings["suggest.ignoredBooks"];
+    await setSetting("suggest.ignoredBooks", ids.includes(b.id) ? ids.filter((id) => id !== b.id) : [...ids, b.id]);
+    loadSuggestions();
   }
 
   /** Adds books to the library; returns the ones added. */
@@ -356,6 +432,49 @@
     </section>
   {/if}
 
+  {#if picks.length}
+    <section class="card suggest glass" aria-labelledby="suggest-title">
+      <div class="suggest-head">
+        <h2 id="suggest-title" class="eyebrow"><Icon name="sparkles" size={14} />{tr.s.tryNext}</h2>
+        <span class="suggest-sub">{tr.s.tryNextSub}</span>
+      </div>
+      <ul class="picks">
+        {#each shownPicks as s (s.deckId)}
+          {@const level = compared(s)}
+          {@const time = timeAtPace(s)}
+          <li class="pick">
+            <button type="button" class="pick-open" title={tr.s.openOnJiten(s.title)} onclick={() => openUrl(s.url)}>
+              <span class="cover pick-cover">
+                {#if brokenPickCovers[s.deckId]}
+                  <span class="plain vertical" lang="ja">{s.title}</span>
+                {:else}
+                  <img src={jitenCover(s.deckId)} alt="" loading="lazy" onerror={() => (brokenPickCovers[s.deckId] = true)} />
+                {/if}
+                <span class="sheen" aria-hidden="true"></span>
+              </span>
+              <span class="pick-text">
+                <b lang="ja">{s.title}</b>
+                <small class="why">{tr.s.becauseYouRead(s.because.title)}</small>
+                {#if level}
+                  <span class="level {level.tone}" title="{level.text} · {tr.s.difficultyOf((s.difficulty ?? 0).toFixed(1))}">{level.text}</span>
+                {/if}
+                {#if time}<small class="time">{time}</small>{/if}
+              </span>
+            </button>
+            <button type="button" class="pick-hide" aria-label="{tr.s.notInterested}: {s.title}" title={tr.s.notInterested} onclick={() => hideSuggestion(s)}>
+              <Icon name="x" size={14} />
+            </button>
+          </li>
+        {/each}
+      </ul>
+      {#if picks.length > PICKS_SHOWN}
+        <button type="button" class="soft-link more-picks" aria-expanded={morePicks} onclick={() => (morePicks = !morePicks)}>
+          {morePicks ? tr.s.fewerSuggestions : tr.s.moreSuggestions(picks.length - PICKS_SHOWN)}
+        </button>
+      {/if}
+    </section>
+  {/if}
+
   <section class="card shelves glass" aria-labelledby="shelves-title">
     <div class="shelf-head">
       <h2 id="shelves-title">{tr.s.shelves} <span class="count">{tr.s.bookCount(shelved.length)}</span></h2>
@@ -426,6 +545,11 @@
               <button type="button" class="scrim" aria-label={tr.s.close} onclick={() => (menuFor = null)}></button>
               <div class="menu glass" role="menu">
                 <button type="button" role="menuitem" onclick={() => toggleFinished(b)}>{b.finishedAt ? tr.s.markUnfinished : tr.s.markFinished}</button>
+                {#if suggestsFrom(b)}
+                  <button type="button" role="menuitem" onclick={() => toggleSuggestFrom(b)}>
+                    {settings["suggest.ignoredBooks"].includes(b.id) ? tr.s.suggestFromBook : tr.s.dontSuggestFromBook}
+                  </button>
+                {/if}
                 <button type="button" role="menuitem" class="danger" onclick={() => remove(b)}>{tr.s.removeBook}</button>
               </div>
             {/if}
@@ -729,6 +853,143 @@
   figcaption a {
     color: #0a5f9e;
     font-weight: 600;
+  }
+  .suggest-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    margin-bottom: 12px;
+  }
+  .suggest h2 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+  }
+  .suggest-sub {
+    font-size: 12.5px;
+    color: #31506a;
+  }
+  .picks {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+    gap: 12px;
+  }
+  .pick {
+    position: relative;
+  }
+  .pick-open {
+    display: flex;
+    gap: 14px;
+    width: 100%;
+    height: 100%;
+    padding: 12px;
+    border-radius: 14px;
+    text-align: left;
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+    background: rgba(255, 255, 255, 0.6);
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    transition: background 0.15s ease;
+  }
+  .pick-open:hover {
+    background: rgba(255, 255, 255, 0.85);
+  }
+  .pick-cover {
+    flex: none;
+    width: 68px;
+    align-self: flex-start;
+  }
+  .pick-cover .plain {
+    font-size: 12px;
+  }
+  .pick-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    padding-right: 18px;
+  }
+  .pick-text b {
+    font-family: var(--serif-ja);
+    font-size: 16px;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .why,
+  .time {
+    max-width: 100%;
+    font-size: 12px;
+    color: #31506a;
+  }
+  .why {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .level {
+    max-width: 100%;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border: 1px solid #b4d8ee;
+    background: rgba(255, 255, 255, 0.8);
+  }
+  .level.same {
+    color: #183f0a;
+    background: linear-gradient(180deg, #f7fff0, #ddf6c8);
+    border-color: #8fcf6a;
+  }
+  .level.harder {
+    color: #6b3b00;
+    background: linear-gradient(180deg, #fffaf0, #fde6bd);
+    border-color: #f0b65c;
+  }
+  .level.easier {
+    color: #0b3a5e;
+    background: linear-gradient(180deg, #f6fbff, #d6ecfb);
+  }
+  .pick-hide {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    background: rgba(255, 255, 255, 0.85);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+  .pick:hover .pick-hide,
+  .pick-hide:focus-visible {
+    opacity: 1;
+  }
+  .more-picks {
+    width: auto;
+    margin: 12px auto 0;
+    padding: 0 18px;
+    cursor: pointer;
   }
   .shelves {
     padding: 20px 22px 26px;
@@ -1082,6 +1343,45 @@
     .also-row:hover,
     .menu button:hover {
       background: #f6e6c2;
+    }
+    .suggest-sub,
+    .why,
+    .time {
+      color: var(--tt-milky);
+    }
+    .pick-open {
+      background: #fff8e8;
+      border: 2px solid var(--tt-dimple);
+    }
+    .pick-open:hover {
+      background: var(--tt-custard);
+      border-color: #d6b77b;
+    }
+    .pick-cover {
+      rotate: -1.5deg;
+    }
+    .pick:nth-child(even) .pick-cover {
+      rotate: 1deg;
+    }
+    .level {
+      color: var(--tt-label);
+      background: var(--tt-oat);
+      border: 1.5px solid #d6b77b;
+      font-weight: 800;
+    }
+    .level.same {
+      color: var(--tt-cream-ink);
+      background: var(--tt-moss);
+      border-color: var(--tt-moss-deep);
+    }
+    .level.harder {
+      color: var(--tt-tea);
+      background: var(--tt-mustard);
+      border-color: var(--tt-mustard-deep);
+    }
+    .pick-hide {
+      background: var(--tt-oat);
+      border: 2px solid var(--tt-oat-edge);
     }
     .cup-ring {
       width: 160px;

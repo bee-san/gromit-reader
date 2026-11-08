@@ -26,6 +26,12 @@ const DEFAULTS = {
   /** Empty: Claude Code's default model. */
   "claude.model": "",
   "insights.dailyGoalMin": 60,
+  /** Suggest Japanese novels from jiten.moe in the library (it's sent the titles of your Japanese books). */
+  "suggest.books": true,
+  /** Suggestions the reader isn't interested in: jiten.moe deck IDs. */
+  "suggest.hidden": [] as number[],
+  /** Books suggestions shouldn't start from: book IDs. */
+  "suggest.ignoredBooks": [] as string[],
   "sync.server": "",
   "sync.user": "",
   /** Set by the backend when signed in: the MD5 of the password. */

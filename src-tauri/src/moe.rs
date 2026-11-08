@@ -156,7 +156,7 @@ fn fetch_cover(path: &str) -> Result<Vec<u8>> {
 }
 
 /// An image's type, from its first bytes.
-fn image_type(bytes: &[u8]) -> &'static str {
+pub(crate) fn image_type(bytes: &[u8]) -> &'static str {
     match bytes {
         [0xFF, 0xD8, ..] => "image/jpeg",
         [0x89, b'P', b'N', b'G', ..] => "image/png",

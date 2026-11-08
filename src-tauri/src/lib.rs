@@ -8,6 +8,7 @@ pub mod claude;
 pub mod comic;
 pub mod db;
 pub mod epub;
+pub mod jiten;
 pub mod moe;
 mod hachidori;
 pub mod ppocr;

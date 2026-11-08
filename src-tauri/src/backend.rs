@@ -7,9 +7,9 @@
 //! browser against the real backend.
 
 use crate::comic::{self, TextPage};
-use crate::db::{Book, Db, DevicePosition, NewBook, NewNote, PageRead, Position};
+use crate::db::{Book, BookStat, Db, DevicePosition, NewBook, NewNote, PageRead, Position};
 use crate::tz::Zone;
-use crate::{anki, claude, epub, moe, ppocr, sync};
+use crate::{anki, claude, epub, jiten, moe, ppocr, sync};
 use anyhow::{anyhow, Context, Result};
 use base64::Engine;
 use serde::de::DeserializeOwned;
@@ -29,6 +29,10 @@ pub const LOCAL_ID: &str = "_local";
 /// The book ID under which mokuro.moe's covers are served, from Gromit's
 /// cache: `_moe/cover/<the catalog's cover path>`.
 pub const MOE_ID: &str = "_moe";
+
+/// The book ID under which covers of jiten.moe's suggestions are served, from
+/// Gromit's cache: `_jiten/cover/<deck id>`.
+pub const JITEN_ID: &str = "_jiten";
 
 /// Pictures (kind "image") or music ("audio") in a folder and its subfolders, sorted by path.
 pub fn list_folder(dir: &Path, kind: &str) -> Vec<String> {
@@ -78,6 +82,8 @@ pub struct Backend {
     moe_series: Mutex<HashMap<String, (i64, Value)>>,
     /// Volumes being added from mokuro.moe, in order; one downloads at a time.
     moe_queue: Arc<Mutex<moe::Queue>>,
+    /// Held while suggestions are worked out, so two at once don't both ask jiten.moe.
+    jiten_busy: Mutex<()>,
     /// Books named on the command line ("Open with Gromit Reader"), until the library takes them.
     pub launch_files: Mutex<Vec<String>>,
 }
@@ -181,6 +187,7 @@ impl Backend {
             moe_library: Mutex::new(None),
             moe_series: Mutex::new(HashMap::new()),
             moe_queue: Arc::new(Mutex::new(moe::Queue::default())),
+            jiten_busy: Mutex::new(()),
             launch_files: Mutex::new(Vec::new()),
         })
     }
@@ -288,6 +295,7 @@ impl Backend {
                 self.finish_moe_downloads();
                 to_value(self.moe_jobs())
             }
+            "suggestions" => to_value(self.suggestions()?),
             "open_book" => to_value(self.open_book(&args::<Id>(a)?.id)?),
             "remove_book" => {
                 let Id { id } = args(a)?;
@@ -731,6 +739,10 @@ impl Backend {
             let cover = inner.strip_prefix("cover/").ok_or_else(|| anyhow!("unknown file"))?;
             return moe::cover(&self.moe_cache_dir(), cover);
         }
+        if id == JITEN_ID {
+            let deck = inner.strip_prefix("cover/").and_then(|d| d.parse::<i64>().ok()).ok_or_else(|| anyhow!("unknown file"))?;
+            return jiten::cover(&self.jiten_dir(), deck);
+        }
         if let Some(own) = inner.strip_prefix(OWN_PREFIX) {
             let book = self.book(id)?;
             return match own {
@@ -951,6 +963,150 @@ impl Backend {
                 }
             }
         }
+    }
+
+    // ---- suggestions from jiten.moe ---------------------------------------------
+
+    /// Matches, similar titles and covers kept from jiten.moe.
+    fn jiten_dir(&self) -> PathBuf {
+        self.data_dir.join("cache").join("jiten.moe")
+    }
+
+    /// A setting that holds a list.
+    fn setting_list(&self, key: &str) -> Vec<Value> {
+        self.db.setting(key).ok().flatten().and_then(|v| v.as_array().cloned()).unwrap_or_default()
+    }
+
+    /// Japanese novels to try next (see jiten.rs): like the Japanese books
+    /// read lately, and near the difficulty the reader is comfortable at.
+    fn suggestions(&self) -> Result<jiten::Suggestions> {
+        if !self.setting_bool(SUGGEST_SETTING, true) {
+            return Ok(jiten::Suggestions::default());
+        }
+        // One at a time: a second request waits, then finds everything kept.
+        let _turn = self.jiten_busy.lock().map_err(|_| anyhow!("busy"))?;
+        let dir = self.jiten_dir();
+        let now = crate::db::now_ms();
+        let ignored: HashSet<String> = self.setting_list(SUGGEST_IGNORED).iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        let hidden: HashSet<i64> = self.setting_list(SUGGEST_HIDDEN).iter().filter_map(Value::as_i64).collect();
+        let books = self.db.books()?;
+        let stats: HashMap<String, BookStat> = self.db.book_stats()?.into_iter().map(|s| (s.book_id.clone(), s)).collect();
+        let japanese: Vec<&Book> = books.iter().filter(|b| is_japanese_book(b)).collect();
+        // Characters an hour, once ten minutes are logged.
+        let speed = |chars: i64, seconds: i64| (seconds >= 600 && chars > 0).then(|| chars as f64 / (seconds as f64 / 3600.0));
+        let (chars, seconds) = japanese.iter().filter_map(|b| stats.get(&b.id)).fold((0, 0), |(c, s), x| (c + x.chars, s + x.seconds));
+
+        // The books to start from, the ones read most recently first. Books
+        // begun and left long ago say "not for me", so they don't count.
+        struct Candidate<'a> {
+            book: &'a Book,
+            active: i64,
+            read: bool,
+            speed: Option<f64>,
+        }
+        let mut candidates: Vec<Candidate> = japanese
+            .iter()
+            .filter(|b| !ignored.contains(&b.id))
+            .filter_map(|b| {
+                let stat = stats.get(&b.id);
+                let active = [b.last_opened_at, stat.map(|s| s.last_at), b.finished_at].into_iter().flatten().max().unwrap_or(b.added_at);
+                let finished = b.finished_at.is_some();
+                let read = finished || b.progress >= 0.05 || stat.is_some_and(|s| s.seconds >= 600);
+                let dropped = !finished && b.progress < 0.25 && b.last_opened_at.is_some() && now - active > DROPPED_AFTER_MS;
+                (!dropped).then(|| Candidate { book: b, active, read, speed: stat.and_then(|s| speed(s.chars, s.seconds)) })
+            })
+            .collect();
+        candidates.sort_by_key(|c| std::cmp::Reverse((c.read, c.active)));
+
+        let mut matches = jiten::load_matches(&dir);
+        let (mut changed, mut lookups) = (false, 0);
+        let mut error: Option<String> = None;
+        let mut seeds: Vec<jiten::Seed> = Vec::new();
+        for c in &candidates {
+            // Books not yet read only stand in when nothing has been.
+            if seeds.len() >= MAX_SEEDS || (!c.read && !seeds.is_empty()) {
+                break;
+            }
+            let title = c.book.title.as_str();
+            if matches.get(&c.book.id).is_none_or(|m| m.stale(title, now)) {
+                // Once jiten.moe can't be reached, only what's kept is used.
+                if error.is_some() || lookups >= MAX_LOOKUPS {
+                    continue;
+                }
+                lookups += 1;
+                match jiten::find(title) {
+                    Ok(deck) => {
+                        matches.insert(c.book.id.clone(), jiten::Match { title: title.to_string(), deck, checked_at: now });
+                        changed = true;
+                    }
+                    Err(e) => {
+                        error = Some(format!("{e:#}"));
+                        continue;
+                    }
+                }
+            }
+            let Some(deck) = matches.get(&c.book.id).and_then(|m| m.deck.clone()) else { continue };
+            let finished = c.book.finished_at.is_some();
+            let base = if finished {
+                1.0
+            } else if c.read {
+                0.5 + 0.5 * (c.book.progress / 0.5).min(1.0)
+            } else {
+                0.3
+            };
+            seeds.push(jiten::Seed {
+                book_id: c.book.id.clone(),
+                title: c.book.title.clone(),
+                deck,
+                finished,
+                progress: c.book.progress,
+                chars_per_hour: c.speed,
+                weight: base * 0.85f64.powi(seeds.len() as i32),
+            });
+        }
+        if changed {
+            // Books removed since take their matches with them.
+            let ids: HashSet<&str> = books.iter().map(|b| b.id.as_str()).collect();
+            matches.retain(|id, _| ids.contains(id.as_str()));
+            if let Err(e) = jiten::save_matches(&dir, &matches) {
+                eprintln!("keeping jiten.moe matches: {e:#}");
+            }
+        }
+
+        let mut similar = Vec::new();
+        for seed in &seeds {
+            let list = if error.is_some() {
+                jiten::similar_kept(&dir, seed.deck.deck_id).map(|(_, list)| list).unwrap_or_default()
+            } else {
+                jiten::similar_cached(&dir, seed.deck.deck_id, now).unwrap_or_else(|e| {
+                    error = Some(format!("{e:#}"));
+                    Vec::new()
+                })
+            };
+            similar.push(list);
+        }
+
+        // Nothing already in the library (by match or by title), and nothing hidden.
+        let mut owned: HashSet<i64> = HashSet::new();
+        for deck in books.iter().filter_map(|b| matches.get(&b.id)).filter_map(|m| m.deck.as_ref()) {
+            owned.insert(deck.deck_id);
+            owned.extend(deck.parent_deck_id);
+        }
+        let owned_titles: HashSet<String> = books.iter().map(|b| jiten::title_key(&jiten::base_title(&b.title))).collect();
+        let skip = |d: &jiten::Deck| {
+            [Some(d.deck_id), d.parent_deck_id].into_iter().flatten().any(|id| owned.contains(&id) || hidden.contains(&id))
+                || owned_titles.contains(&jiten::title_key(&jiten::base_title(&d.original_title)))
+        };
+        let level = jiten::comfortable_level(&seeds);
+        let ranked = jiten::rank(&seeds, &similar, level, skip, MAX_SUGGESTIONS);
+        Ok(jiten::Suggestions {
+            enabled: true,
+            level,
+            chars_per_hour: speed(chars, seconds),
+            based_on: seeds.iter().map(jiten::book_ref).collect(),
+            suggestions: ranked.iter().map(|r| jiten::Suggestion::new(r, &seeds)).collect(),
+            error,
+        })
     }
 
     /// Downloads the OCR model in the background, unless it's here or on its way.
@@ -1180,6 +1336,26 @@ impl Backend {
         }
         Ok(())
     }
+}
+
+/// Setting: suggest Japanese novels from jiten.moe in the library.
+const SUGGEST_SETTING: &str = "suggest.books";
+/// Setting: books suggestions shouldn't start from (book IDs).
+const SUGGEST_IGNORED: &str = "suggest.ignoredBooks";
+/// Setting: suggestions the reader isn't interested in (jiten.moe deck IDs).
+const SUGGEST_HIDDEN: &str = "suggest.hidden";
+/// Suggestions start from at most this many books, the ones read most recently.
+const MAX_SEEDS: usize = 8;
+/// Books looked up on jiten.moe in one go; the rest wait for the next time the library opens.
+const MAX_LOOKUPS: usize = 12;
+const MAX_SUGGESTIONS: usize = 12;
+/// A book begun (under a quarter read) and not opened for this long was put down.
+const DROPPED_AFTER_MS: i64 = 60 * 86_400_000;
+
+/// An EPUB in Japanese, by its language or, with none given, its vertical text.
+fn is_japanese_book(b: &Book) -> bool {
+    let language = b.language.split('-').next().unwrap_or("").to_ascii_lowercase();
+    b.format == "epub" && (language == "ja" || (language.is_empty() && b.vertical))
 }
 
 /// Setting: the last day (YYYY-MM-DD) whose reading time went to CrossPoint; empty for none yet.

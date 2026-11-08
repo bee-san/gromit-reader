@@ -51,6 +51,10 @@ Screenshots are of public-domain books from [Aozora Bunko](https://www.aozora.gr
 - **Insights.**
   - Today's minutes against a goal, streaks, the week, best day and reading speed.
   - A 26-week calendar, per-book times, and the last book you finished.
+- **What to read next.**
+  - Japanese novels like the ones you've read lately, from [jiten.moe](https://jiten.moe), near the difficulty you read comfortably. That's judged by how fast you got through each book.
+  - Each says which of your books it's like, how it compares in difficulty, and about how long it would take at your pace. A click opens its jiten.moe page, with a description and where to buy it.
+  - Only your Japanese books' titles go to jiten.moe. Hide a suggestion, stop one of your books counting (its ⋯ menu), or turn suggestions off under Sync & settings.
 - **Matcha sync.**
   - Reading positions through KOReader sync on a CrossPoint server. Positions travel as real xpointers, so Matcha lands on the same sentence.
   - Manga and PDF pages too, as the page number. A volume read as a folder on Matcha and as a `.cbz` here still finds its place.

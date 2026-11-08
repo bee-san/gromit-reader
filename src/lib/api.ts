@@ -232,6 +232,47 @@ export interface MoeJob {
 /** A cover from mokuro.moe's catalog (a small JPEG/WebP), through Gromit's cover cache. */
 export const moeCover = (path: string) => bookUrl("_moe", `cover/${path}`);
 
+/** A book in the library that a suggestion is like, or is compared with. */
+export interface SuggestionBook {
+  bookId: string;
+  title: string;
+  /** On jiten.moe's scale: 0 (picture books) to 5; most novels are 2 to 3.5. */
+  difficulty: number | null;
+}
+
+/** A Japanese novel to try next, from jiten.moe (src-tauri/src/jiten.rs). */
+export interface Suggestion {
+  /** jiten.moe's ID for it. */
+  deckId: number;
+  title: string;
+  romaji: string | null;
+  difficulty: number | null;
+  /** Characters, for how long it would take at the reader's pace. */
+  chars: number;
+  /** Its page on jiten.moe: description, links to shops. */
+  url: string;
+  /** The book it's most like. */
+  because: SuggestionBook;
+  /** The book read whose difficulty is nearest, to compare it with. */
+  reference: SuggestionBook | null;
+}
+
+export interface Suggestions {
+  /** False when suggestions are turned off in Settings. */
+  enabled: boolean;
+  /** The difficulty the reader gets through comfortably. */
+  level: number | null;
+  /** Reading speed in Japanese books, once enough is logged. */
+  charsPerHour: number | null;
+  basedOn: SuggestionBook[];
+  suggestions: Suggestion[];
+  /** Why jiten.moe couldn't be asked (what was kept is used meanwhile). */
+  error: string | null;
+}
+
+/** A suggestion's cover, through Gromit's cache of jiten.moe's covers. */
+export const jitenCover = (deckId: number) => bookUrl("_jiten", `cover/${deckId}`);
+
 /** The OCR model: here (available) or not yet, and its download. */
 export interface OcrStatus extends Availability {
   engine: string;
@@ -362,6 +403,8 @@ export const api = {
   /** Queues a volume's download; it joins the library, as `title`, when it's done. */
   moeDownload: (series: string, volume: string, title: string) => call<MoeJob[]>("moe_download", { series, volume, title }),
   moeJobs: () => call<MoeJob[]>("moe_jobs"),
+  /** Japanese novels to try next, from jiten.moe; kept on disk, so quick after the first time. */
+  suggestions: () => call<Suggestions>("suggestions"),
   /** Starts downloading the OCR model, if it isn't here or on its way. */
   ocrDownload: () => call<OcrStatus>("ocr_download"),
   ocrProgress: (id: string) => call<number>("ocr_progress", { id }),
