@@ -1111,6 +1111,11 @@
   .idle .stage {
     cursor: none;
   }
+  /* Full screen: the arrow over vertical text, as in the book reader (the
+     vertical I-beam made the pointer lag on Windows). Zoomed, it's the hand. */
+  .focus .stage:not(.zoomed) :global(:is(.region.v, .ln.v)) {
+    cursor: default;
+  }
   /* One page, or two side by side (in reading order: right to left for manga), centred. */
   .spread {
     position: absolute;

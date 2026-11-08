@@ -101,7 +101,11 @@
   });
 </script>
 
-{#if theme.current === "teatime"}<Parlour />{:else}<Sky />{/if}
+<!-- Full screen covers the backdrop, and leaving it in costs: Chromium kept
+     repainting the parlour's grain under Hachidori's pop-up as it moved. -->
+{#if !ui.focus}
+  {#if theme.current === "teatime"}<Parlour />{:else}<Sky />{/if}
+{/if}
 <div class="shell">
   {#if !ui.focus}
     <TitleBar />
