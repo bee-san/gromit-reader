@@ -7,8 +7,9 @@
 //! browser against the real backend.
 
 use crate::comic::{self, TextPage};
-use crate::db::{Book, BookStat, Db, DevicePosition, NewBook, NewNote, PageRead, Position};
+use crate::db::{Book, BookStat, Db, DevicePosition, NewBook, NewNote, PageRead, Position, SmartVolume};
 use crate::tz::Zone;
+use crate::smart::{self, Key};
 use crate::{anki, catalog, claude, enrich, epub, jiten, jiten_anki, jiten_manga, moe, ppocr, recs, sync, tidepool};
 use anyhow::{anyhow, Context, Result};
 use base64::Engine;
@@ -18,6 +19,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// Inside a book's URL space, paths under this prefix are Gromit's own: the
 /// whole file (for PDF.js) and a saved cover.
@@ -82,6 +84,8 @@ pub struct Backend {
     moe_series: Mutex<HashMap<String, (i64, Value)>>,
     /// Volumes being added from mokuro.moe, in order; one downloads at a time.
     moe_queue: Arc<Mutex<moe::Queue>>,
+    /// Smart downloads: their thread's doorbell and what they last did (smart.rs).
+    smart: smart::Runner,
     /// jiten's and AniList's data for the catalog, the taste anchors, and their refresh.
     enricher: enrich::Enricher,
     /// Held while suggestions are worked out, so two at once don't both ask jiten.moe.
@@ -192,6 +196,7 @@ impl Backend {
             moe_library: Mutex::new(None),
             moe_series: Mutex::new(HashMap::new()),
             moe_queue: Arc::new(Mutex::new(moe::Queue::default())),
+            smart: smart::Runner::default(),
             jiten_busy: Mutex::new(()),
             launch_files: Mutex::new(Vec::new()),
         })
@@ -237,15 +242,7 @@ impl Backend {
                 let cached = if refresh { None } else { self.moe_library_cached()? };
                 let (at, series) = match cached {
                     Some(kept) => kept,
-                    None => {
-                        let at = crate::db::now_ms();
-                        let series = moe::library()?;
-                        if let Err(e) = moe::write_cached(&moe::library_cache(&self.moe_cache_dir()), at, &series) {
-                            eprintln!("keeping mokuro.moe's catalog: {e:#}");
-                        }
-                        *self.moe_library.lock().map_err(|_| anyhow!("busy"))? = Some((at, series.clone()));
-                        (at, series)
-                    }
+                    None => self.fetch_moe_library()?,
                 };
                 // jiten's and AniList's numbers, editions, difficulty for you and the For you score.
                 let mut series = match series {
@@ -322,6 +319,9 @@ impl Backend {
                     return Err(anyhow!("unknown event {kind}"));
                 }
                 self.db.add_rec_event(&series, &kind, None)?;
+                if kind == "dismissed" {
+                    self.smart.wake();
+                }
                 Ok(Value::Null)
             }
             "recs_reset" => {
@@ -366,15 +366,7 @@ impl Backend {
                 let cached = if refresh { None } else { self.moe_series_cached(&name)? };
                 let (at, mut series) = match cached {
                     Some(kept) => kept,
-                    None => {
-                        let at = crate::db::now_ms();
-                        let series = moe::series(&name)?;
-                        if let Err(e) = moe::write_cached(&moe::series_cache(&self.moe_cache_dir(), &name), at, &series) {
-                            eprintln!("keeping {name} from mokuro.moe: {e:#}");
-                        }
-                        self.moe_series.lock().map_err(|_| anyhow!("busy"))?.insert(name.clone(), (at, series.clone()));
-                        (at, series)
-                    }
+                    None => self.fetch_moe_series(&name)?,
                 };
                 // Which volumes are already in the library.
                 let books = self.db.books()?;
@@ -403,12 +395,20 @@ impl Backend {
                 if let Err(e) = self.db.add_rec_event(&series, "added", None) {
                     eprintln!("noting {series} for the suggestions: {e:#}");
                 }
-                self.queue_moe_download(series, volume, title)?;
+                // Added by you, it's yours: Smart downloads leaves it be (and may fetch it again if you'd removed it).
+                self.db.forget_smart_volume(&series, &volume)?;
+                self.queue_moe_download(series, volume, title, false)?;
                 to_value(self.moe_jobs())
             }
             "moe_jobs" => {
                 self.finish_moe_downloads();
                 to_value(self.moe_jobs())
+            }
+            "smart_status" => self.smart_status(),
+            // Settings' "Check now".
+            "smart_run" => {
+                self.smart.wake();
+                Ok(Value::Null)
             }
             "suggestions" => to_value(self.suggestions()?),
             "open_book" => to_value(self.open_book(&args::<Id>(a)?.id)?),
@@ -421,11 +421,20 @@ impl Backend {
                 if let Some(book) = book {
                     let path = PathBuf::from(&book.path);
                     if path.starts_with(self.moe_dir()) {
-                        let _ = std::fs::remove_file(&path);
-                        let _ = std::fs::remove_file(path.with_extension("mokuro"));
-                        if let Some(series) = path.parent() {
-                            let _ = std::fs::remove_dir(series); // only if now empty
+                        remove_volume_files(&path);
+                        // Smart downloads won't fetch it again: one of theirs, or one of
+                        // yours you hadn't read (what you've read is behind you anyway).
+                        let moe_dir = self.moe_dir();
+                        let rows = self.db.smart_volumes()?;
+                        let theirs = rows.iter().find(|r| r.state == "fetched" && moe::volume_path(&moe_dir, &r.series, &r.volume) == path);
+                        if let Some(r) = theirs {
+                            self.db.set_smart_volume(&r.series, &r.volume, &r.reason, "removed")?;
+                        } else if book.last_opened_at.is_none() {
+                            if let Some(key) = self.moe_key_of(&path) {
+                                self.db.set_smart_volume(&key.series, &key.volume, "next", "removed")?;
+                            }
                         }
+                        self.smart.wake();
                     }
                 }
                 Ok(Value::Null)
@@ -438,6 +447,8 @@ impl Backend {
                 }
                 let A { id, finished } = args(a)?;
                 self.db.set_finished(&id, finished)?;
+                // A volume finished: the next may be wanted, or this one cleared.
+                self.smart.wake();
                 Ok(Value::Null)
             }
             "set_pages" => {
@@ -537,6 +548,9 @@ impl Backend {
                     return Err(anyhow!("{key} is managed by Gromit Reader"));
                 }
                 self.db.set_setting(&key, &value)?;
+                if key.starts_with("smart.") {
+                    self.smart.wake();
+                }
                 Ok(Value::Null)
             }
             "take_launch_files" => {
@@ -821,6 +835,10 @@ impl Backend {
             _ => {}
         }
         self.db.touch(id)?;
+        // A catalog volume opened may start a series, or move you on in one.
+        if path.starts_with(self.moe_dir()) {
+            self.smart.wake();
+        }
         Ok(opened)
     }
 
@@ -993,6 +1011,28 @@ impl Backend {
         Ok(kept.clone())
     }
 
+    /// The catalog, fetched now, and kept on disk and in memory.
+    fn fetch_moe_library(&self) -> Result<(i64, Value)> {
+        let at = crate::db::now_ms();
+        let series = moe::library()?;
+        if let Err(e) = moe::write_cached(&moe::library_cache(&self.moe_cache_dir()), at, &series) {
+            eprintln!("keeping mokuro.moe's catalog: {e:#}");
+        }
+        *self.moe_library.lock().map_err(|_| anyhow!("busy"))? = Some((at, series.clone()));
+        Ok((at, series))
+    }
+
+    /// A series' volumes, fetched now, and kept likewise.
+    fn fetch_moe_series(&self, name: &str) -> Result<(i64, Value)> {
+        let at = crate::db::now_ms();
+        let series = moe::series(name)?;
+        if let Err(e) = moe::write_cached(&moe::series_cache(&self.moe_cache_dir(), name), at, &series) {
+            eprintln!("keeping {name} from mokuro.moe: {e:#}");
+        }
+        self.moe_series.lock().map_err(|_| anyhow!("busy"))?.insert(name.to_string(), (at, series.clone()));
+        Ok((at, series))
+    }
+
     /// A series as last fetched: from memory, else from the disk cache.
     fn moe_series_cached(&self, name: &str) -> Result<Option<(i64, Value)>> {
         let mut kept = self.moe_series.lock().map_err(|_| anyhow!("busy"))?;
@@ -1017,17 +1057,20 @@ impl Backend {
     }
 
     /// Adds a volume to the download queue and starts the downloader if it's idle.
-    fn queue_moe_download(&self, series: String, volume: String, title: String) -> Result<()> {
+    /// `smart`: Smart downloads want it; volumes you add go before those.
+    fn queue_moe_download(&self, series: String, volume: String, title: String, smart: bool) -> Result<()> {
         let mut queue = self.moe_queue.lock().map_err(|_| anyhow!("busy"))?;
         if let Some(job) = queue.jobs.iter_mut().find(|j| j.series == series && j.volume == volume) {
+            // Asked for by you, it's yours, even if Smart downloads queued it first.
+            job.smart &= smart;
             // On its way or in the library already; a failed one, or one removed since, goes again.
             let again = job.state == "failed" || (job.state == "done" && !self.moe_book_kept(job));
             if !again {
                 return Ok(());
             }
-            (job.state, job.error, job.done, job.book_id, job.title) = ("queued".into(), None, 0, None, title);
+            (job.state, job.error, job.done, job.book_id, job.title, job.smart) = ("queued".into(), None, 0, None, title, smart);
         } else {
-            queue.jobs.push(moe::Job { series, volume, title, state: "queued".into(), done: 0, total: 0, error: None, book_id: None });
+            queue.jobs.push(moe::Job { series, volume, title, state: "queued".into(), done: 0, total: 0, error: None, book_id: None, smart });
         }
         if queue.worker {
             return Ok(());
@@ -1038,10 +1081,12 @@ impl Backend {
             // The next queued volume, marked as downloading; with none, the worker leaves.
             let next = {
                 let Ok(mut queue) = shared.lock() else { return };
-                let Some(job) = queue.jobs.iter_mut().find(|j| j.state == "queued") else {
+                let first = queue.jobs.iter().position(|j| j.state == "queued" && !j.smart).or_else(|| queue.jobs.iter().position(|j| j.state == "queued"));
+                let Some(i) = first else {
                     queue.worker = false;
                     return;
                 };
+                let job = &mut queue.jobs[i];
                 job.state = "downloading".into();
                 (job.series.clone(), job.volume.clone())
             };
@@ -1192,19 +1237,35 @@ impl Backend {
             .collect();
         let moe_dir = self.moe_dir();
         let books = self.db.books()?;
+        let work_at = |path: &Path| {
+            let folder = path.parent().and_then(Path::file_name).map(|f| f.to_string_lossy().into_owned());
+            folder.and_then(|f| by_folder.get(&f)).filter(|_| path.starts_with(&moe_dir)).cloned()
+        };
+        // Volumes Smart downloads fetched that you haven't opened aren't yours
+        // yet: their series can still be a pick.
+        let smart_unopened: HashSet<PathBuf> =
+            self.db.smart_volumes()?.iter().filter(|r| r.state == "fetched").map(|r| moe::volume_path(&moe_dir, &r.series, &r.volume)).collect();
         // Book → work, for volumes downloaded from the catalog.
         let mut work_of: HashMap<String, String> = HashMap::new();
+        let mut library: HashSet<String> = HashSet::new();
         for b in &books {
             let path = Path::new(&b.path);
-            if !path.starts_with(&moe_dir) {
-                continue;
-            }
-            let folder = path.parent().and_then(Path::file_name).map(|f| f.to_string_lossy().into_owned());
-            if let Some(work) = folder.and_then(|f| by_folder.get(&f)) {
-                work_of.insert(b.id.clone(), work.clone());
+            if let Some(work) = work_at(path) {
+                if b.last_opened_at.is_some() || !smart_unopened.contains(path) {
+                    library.insert(work.clone());
+                }
+                work_of.insert(b.id.clone(), work);
             }
         }
-        let mut reader = enrich::Reader { library: work_of.values().cloned().collect(), ..enrich::Reader::default() };
+        // Volumes read and since removed (cleared by Smart downloads, say) still count, by the file they were read from.
+        for (id, path, _) in self.db.read_paths()? {
+            if !work_of.contains_key(&id) {
+                if let Some(work) = work_at(Path::new(&path)) {
+                    work_of.insert(id, work);
+                }
+            }
+        }
+        let mut reader = enrich::Reader { library, ..enrich::Reader::default() };
         for s in self.db.book_stats()? {
             let Some(work) = work_of.get(&s.book_id) else { continue };
             let e = reader.reading.entry(work.clone()).or_insert((0.0, 0));
@@ -1284,6 +1345,442 @@ impl Backend {
             "weights": m.weights,
             "anchors": m.anchors.iter().filter(|(_, w, _)| *w > 0.0).count(),
         }))
+    }
+
+    // ---- smart downloads (smart.rs) ------------------------------------------------
+
+    /// The room Smart downloads may use, in bytes (the setting is in GB, as Explorer counts them).
+    fn smart_budget(&self) -> u64 {
+        let gb = self.db.setting(SMART_GB).ok().flatten().and_then(|v| v.as_f64()).unwrap_or(10.0);
+        (gb.clamp(0.1, 4000.0) * 1024.0 * 1024.0 * 1024.0) as u64
+    }
+
+    /// Whether Smart downloads have volumes on their way.
+    fn smart_downloading(&self) -> bool {
+        self.moe_queue
+            .lock()
+            .is_ok_and(|q| q.jobs.iter().any(|j| j.smart && matches!(j.state.as_str(), "queued" | "downloading" | "downloaded")))
+    }
+
+    /// Starts the thread that keeps Smart downloads' volumes ready: a little
+    /// after Gromit starts, soon after something changes (a setting; a volume
+    /// opened, finished or removed), and every quarter of an hour. While its
+    /// downloads are under way it puts them in the library each minute, and
+    /// looks again once they're done.
+    pub fn start_smart(self: &Arc<Self>) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let mut wait = Duration::from_secs(20);
+            loop {
+                let woken = me.smart.wait(wait);
+                if woken {
+                    // Changes come together (a volume finished, the next one opened): let them settle.
+                    std::thread::sleep(Duration::from_secs(3));
+                    me.smart.wait(Duration::ZERO);
+                }
+                if !woken && me.smart_downloading() {
+                    me.finish_moe_downloads();
+                    wait = Duration::from_secs(60);
+                    continue;
+                }
+                me.run_smart_now();
+                wait = Duration::from_secs(if me.smart_downloading() { 60 } else { 15 * 60 });
+            }
+        });
+    }
+
+    /// One run, if Smart downloads are on. Turned off, their downloads not yet
+    /// begun are dropped (the volumes here stay).
+    fn run_smart_now(&self) {
+        if !self.setting_bool(SMART_ON, false) {
+            self.cancel_smart_downloads(&|_| false);
+            if let Ok(mut report) = self.smart.report.lock() {
+                *report = None;
+            }
+            return;
+        }
+        if let Ok(mut running) = self.smart.running.lock() {
+            *running = true;
+        }
+        let outcome = self.run_smart();
+        if let Ok(mut report) = self.smart.report.lock() {
+            *report = Some(match outcome {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("smart downloads: {e:#}");
+                    let mut r = report.take().unwrap_or_default();
+                    (r.ran_at, r.error) = (crate::db::now_ms(), Some(format!("{e:#}")));
+                    r
+                }
+            });
+        }
+        if let Ok(mut running) = self.smart.running.lock() {
+            *running = false;
+        }
+    }
+
+    /// Drops Smart downloads' queued volumes (not yet begun) that aren't `wanted`.
+    fn cancel_smart_downloads(&self, wanted: &dyn Fn(&Key) -> bool) {
+        let dropped: Vec<Key> = match self.moe_queue.lock() {
+            Ok(mut queue) => {
+                let mut out = Vec::new();
+                queue.jobs.retain(|j| {
+                    let key = Key::new(&j.series, &j.volume);
+                    let drop = j.smart && j.state == "queued" && !wanted(&key);
+                    if drop {
+                        out.push(key);
+                    }
+                    !drop
+                });
+                out
+            }
+            Err(_) => return,
+        };
+        for key in dropped {
+            if let Err(e) = self.db.forget_smart_volume(&key.series, &key.volume) {
+                eprintln!("forgetting {} {}: {e:#}", key.series, key.volume);
+            }
+        }
+    }
+
+    /// A series' volumes in reading order, as last fetched (fetched again once a day old).
+    fn series_volumes(&self, name: &str, now: i64) -> Option<Vec<SeriesVolume>> {
+        let value = match self.moe_series_cached(name).ok().flatten() {
+            Some((at, v)) if now - at < DAY_MS => v,
+            kept => match self.fetch_moe_series(name) {
+                Ok((_, v)) => v,
+                Err(e) => {
+                    eprintln!("smart downloads, {name}: {e:#}");
+                    kept?.1
+                }
+            },
+        };
+        let mut volumes: Vec<SeriesVolume> = value
+            .get("volumes")?
+            .as_array()?
+            .iter()
+            .filter_map(|v| {
+                Some(SeriesVolume {
+                    name: v.get("name")?.as_str()?.to_string(),
+                    pages: v.get("page_count").and_then(Value::as_u64).unwrap_or(0),
+                    pending: v.get("ocr_pending").and_then(Value::as_bool).unwrap_or(false),
+                })
+            })
+            .collect();
+        volumes.sort_by(|a, b| comic::natural_cmp(&a.name, &b.name));
+        Some(volumes)
+    }
+
+    /// The (series, volume) of a catalog volume's file, from the catalog and series as kept.
+    fn moe_key_of(&self, path: &Path) -> Option<Key> {
+        let folder = path.parent()?.file_name()?.to_string_lossy().into_owned();
+        let (_, catalog) = self.moe_library_cached().ok()??;
+        let name = catalog.as_array()?.iter().filter_map(|s| s.get("name")?.as_str()).find(|n| moe::safe_name(n) == folder)?.to_string();
+        let (_, series) = self.moe_series_cached(&name).ok()??;
+        let moe_dir = self.moe_dir();
+        let volume = series
+            .get("volumes")?
+            .as_array()?
+            .iter()
+            .filter_map(|v| v.get("name")?.as_str())
+            .find(|v| moe::volume_path(&moe_dir, &name, v) == path)?
+            .to_string();
+        Some(Key { series: name, volume })
+    }
+
+    /// Works out what to keep in the room (smart::plan), clears and fetches to
+    /// match, and says what it did.
+    fn run_smart(&self) -> Result<smart::Report> {
+        let now = crate::db::now_ms();
+        self.finish_moe_downloads();
+        self.adopt_moe_downloads();
+        let budget = self.smart_budget();
+        let catalog = match self.moe_library_cached()? {
+            Some((_, Value::Array(list))) => list,
+            _ => match self.fetch_moe_library()?.1 {
+                Value::Array(list) => list,
+                _ => Vec::new(),
+            },
+        };
+        let moe_dir = self.moe_dir();
+        let leads = self.enricher.leads(&catalog);
+        let lead = |n: &str| leads.get(n).cloned().unwrap_or_else(|| n.to_string());
+        // Series by folder, and their Japanese titles.
+        let mut name_of: HashMap<String, String> = HashMap::new();
+        let mut native: HashMap<String, String> = HashMap::new();
+        for s in &catalog {
+            let Some(name) = s.get("name").and_then(Value::as_str) else { continue };
+            name_of.insert(moe::safe_name(name), name.to_string());
+            let title = s.pointer("/titles/native").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).unwrap_or(name);
+            native.insert(name.to_string(), title.to_string());
+        }
+        let title_of = |key: &Key, volumes: usize| volume_title(native.get(&key.series).unwrap_or(&key.series), &key.volume, volumes);
+
+        // Downloads that failed wait a while before they're tried again.
+        let failed: HashMap<Key, i64> = {
+            let mut queue = self.moe_queue.lock().map_err(|_| anyhow!("busy"))?;
+            let mut failed = self.smart.failed.lock().map_err(|_| anyhow!("busy"))?;
+            queue.jobs.retain(|j| {
+                let gone = j.smart && j.state == "failed";
+                if gone {
+                    failed.insert(Key::new(&j.series, &j.volume), now);
+                }
+                !gone
+            });
+            failed.retain(|_, at| now - *at < smart::RETRY_AFTER_MS);
+            failed.clone()
+        };
+
+        // Gromit's volumes with your notes, highlights or bookmarks are yours now.
+        let books = self.db.books()?;
+        let book_at: HashMap<PathBuf, &Book> = books.iter().map(|b| (PathBuf::from(&b.path), b)).collect();
+        for r in self.db.smart_volumes()?.iter().filter(|r| r.state == "fetched") {
+            if let Some(b) = book_at.get(&moe::volume_path(&moe_dir, &r.series, &r.volume)) {
+                if !self.db.notes(&b.id)?.is_empty() {
+                    self.db.forget_smart_volume(&r.series, &r.volume)?;
+                }
+            }
+        }
+        let rows: HashMap<Key, SmartVolume> = self.db.smart_volumes()?.into_iter().map(|r| (Key::new(&r.series, &r.volume), r)).collect();
+        let state_of = |k: &Key| rows.get(k).map(|r| r.state.as_str());
+        let jobs = self.moe_jobs();
+
+        // Bytes a page takes: in a series, from its volumes here; else across them all.
+        let mut per_folder: HashMap<String, (u64, u64)> = HashMap::new();
+        for b in &books {
+            let path = Path::new(&b.path);
+            let (true, Some(folder), Some(bytes)) = (path.starts_with(&moe_dir) && b.pages > 0, path.parent().and_then(Path::file_name), volume_bytes(path)) else {
+                continue;
+            };
+            let e = per_folder.entry(folder.to_string_lossy().into_owned()).or_default();
+            (e.0, e.1) = (e.0 + bytes, e.1 + b.pages as u64);
+        }
+        let all = per_folder.values().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        let ratio = |(bytes, pages): (u64, u64)| (pages >= 50).then(|| bytes / pages);
+        let per_page = |series: &str| per_folder.get(&moe::safe_name(series)).copied().and_then(ratio).or_else(|| ratio(all)).unwrap_or(smart::BYTES_PER_PAGE);
+        let mut sizes = self.smart.sizes.lock().map_err(|_| anyhow!("busy"))?.clone();
+        let mut titles: HashMap<Key, String> = HashMap::new();
+        let usable = |key: &Key, v: &SeriesVolume| !v.pending && state_of(key) != Some("removed") && !failed.contains_key(key);
+        let candidate = |key: Key, pages: u64| {
+            let on_disk = volume_bytes(&moe::volume_path(&moe_dir, &key.series, &key.volume));
+            let job = jobs.iter().find(|j| j.series == key.series && j.volume == key.volume);
+            // Your own download on its way counts as here.
+            let yours_coming = job.is_some_and(|j| !j.smart && matches!(j.state.as_str(), "queued" | "downloading" | "downloaded"));
+            let bytes = on_disk
+                .or_else(|| sizes.get(&key).copied())
+                .or_else(|| job.map(|j| j.total).filter(|t| *t > 0))
+                .unwrap_or_else(|| pages.max(1) * per_page(&key.series));
+            let smart = state_of(&key) == Some("fetched") && !yours_coming;
+            smart::Candidate { here: on_disk.is_some() || yours_coming, smart, bytes, key }
+        };
+
+        // Series you're reading: volumes opened here, read (by the reading log,
+        // though removed since) or cleared once finished, the last two months.
+        let mut read_at: HashMap<PathBuf, i64> = HashMap::new();
+        let mut saw = |path: PathBuf, at: i64| {
+            let e = read_at.entry(path).or_insert(0);
+            *e = (*e).max(at);
+        };
+        for b in &books {
+            if let Some(at) = b.last_opened_at {
+                saw(PathBuf::from(&b.path), at.max(b.finished_at.unwrap_or(0)));
+            }
+        }
+        for (_, path, at) in self.db.read_paths()? {
+            saw(PathBuf::from(path), at);
+        }
+        for (key, r) in rows.iter().filter(|(_, r)| r.state == "cleared") {
+            saw(moe::volume_path(&moe_dir, &key.series, &key.volume), r.changed_at);
+        }
+        let mut last: HashMap<&String, i64> = HashMap::new();
+        for (path, at) in &read_at {
+            let folder = path.parent().and_then(Path::file_name).map(|f| f.to_string_lossy().into_owned());
+            if let Some(series) = folder.and_then(|f| name_of.get(&f)).filter(|_| path.starts_with(&moe_dir)) {
+                let e = last.entry(series).or_insert(0);
+                *e = (*e).max(*at);
+            }
+        }
+        let mut recent: Vec<(&String, i64)> = last.into_iter().filter(|(_, at)| now - at < smart::READING_DAYS * DAY_MS).collect();
+        recent.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        let mut reading: Vec<smart::Reading> = Vec::new();
+        for (series, _) in recent {
+            let Some(volumes) = self.series_volumes(series, now) else { continue };
+            // The furthest volume you've opened: how far into it, and whether it's done.
+            let (mut furthest, mut opened) = (None, 0);
+            for (i, v) in volumes.iter().enumerate() {
+                let path = moe::volume_path(&moe_dir, series, &v.name);
+                if read_at.contains_key(&path) {
+                    opened += 1;
+                    let book = book_at.get(&path).filter(|b| b.last_opened_at.is_some());
+                    furthest = Some((i, book.map_or(1.0, |b| b.progress), book.is_none_or(|b| b.finished_at.is_some())));
+                }
+            }
+            let Some((i, progress, finished)) = furthest else { continue };
+            let ahead = if opened <= 1 && !finished && progress < 0.5 { smart::AHEAD_TRYING } else { smart::AHEAD };
+            let mut next = Vec::new();
+            for v in &volumes[i + 1..] {
+                let key = Key::new(series, &v.name);
+                if next.len() == ahead {
+                    break;
+                }
+                if usable(&key, v) {
+                    titles.insert(key.clone(), title_of(&key, volumes.len()));
+                    next.push(candidate(key, v.pages));
+                }
+            }
+            reading.push(smart::Reading { next });
+        }
+
+        // For you: the first volume of each pick, as the catalog's row would show them.
+        let reader = self.reader_state(&catalog)?;
+        let built = self.enricher.build(&catalog, &reader, &self.tidepool_titles(), now / DAY_MS);
+        let mut picks: Vec<smart::Candidate> = Vec::new();
+        if let Some(built) = &built {
+            let read: HashSet<i64> = built.model.anchors.iter().filter(|(_, w, _)| *w > 0.0).map(|(a, _, _)| a.deck.id).collect();
+            // A series whose volume you removed after Smart downloads fetched it isn't fetched again.
+            let declined: HashSet<String> = rows.iter().filter(|(_, r)| r.state == "removed").map(|(k, _)| lead(&k.series)).collect();
+            let excluded = |e: &catalog::Entry| {
+                reader.library.contains(&e.name)
+                    || reader.dismissed.contains(&e.name)
+                    || declined.contains(&e.name)
+                    || e.deck.is_some_and(|d| read.contains(&built.decks[d].id))
+            };
+            let mut names: Vec<String> = Vec::new();
+            for round in 0..6 {
+                for p in built.model.picks(&built.catalog, &built.decks, &built.space, &excluded, round * 3) {
+                    if !names.contains(&p.series) {
+                        names.push(p.series);
+                    }
+                }
+                if names.len() >= smart::PICKS {
+                    break;
+                }
+            }
+            for series in names.iter().take(smart::PICKS) {
+                let Some(volumes) = self.series_volumes(series, now) else { continue };
+                let Some(v) = volumes.iter().find(|v| !v.pending) else { continue };
+                let key = Key::new(series, &v.name);
+                if usable(&key, v) {
+                    titles.insert(key.clone(), title_of(&key, volumes.len()));
+                    picks.push(candidate(key, v.pages));
+                }
+            }
+        }
+
+        // Gromit's volumes here, the most recently read or fetched first, so the oldest go first.
+        let dismissed = |series: &str| reader.dismissed.contains(&lead(series));
+        let mut held: Vec<(i64, smart::Held)> = Vec::new();
+        for (key, r) in rows.iter().filter(|(_, r)| r.state == "fetched") {
+            let path = moe::volume_path(&moe_dir, &key.series, &key.volume);
+            let Some(bytes) = volume_bytes(&path) else { continue };
+            sizes.insert(key.clone(), bytes);
+            let book = book_at.get(&path);
+            let opened = book.and_then(|b| b.last_opened_at);
+            let finished = book.is_some_and(|b| b.finished_at.is_some());
+            // Finished only just: you may still look back, so it's kept a day.
+            let reading = opened.is_some_and(|at| !finished || now - at < smart::FINISHED_GRACE_MS);
+            titles.entry(key.clone()).or_insert_with(|| book.map_or_else(|| key.volume.clone(), |b| b.title.clone()));
+            let candidate = smart::Candidate { key: key.clone(), bytes, here: true, smart: true };
+            let wanted = opened.is_some() || !dismissed(&key.series);
+            held.push((opened.unwrap_or(0).max(r.changed_at), smart::Held { candidate, reading, finished: finished && !reading, wanted }));
+        }
+        held.sort_by(|a, b| b.0.cmp(&a.0));
+        let held: Vec<smart::Held> = held.into_iter().map(|(_, h)| h).collect();
+
+        let plan = smart::plan(&reading, &picks, &held, budget);
+
+        // Clear: a finished volume is noted as read, so its series carries on from it.
+        for key in &plan.clear {
+            let path = moe::volume_path(&moe_dir, &key.series, &key.volume);
+            let book = book_at.get(&path);
+            if let Some(b) = book {
+                self.archives.lock().map_err(|_| anyhow!("busy"))?.remove(&b.id);
+                self.db.remove_book(&b.id)?;
+            }
+            remove_volume_files(&path);
+            if book.is_some_and(|b| b.finished_at.is_some()) {
+                let reason = rows.get(key).map_or("next", |r| r.reason.as_str());
+                self.db.set_smart_volume(&key.series, &key.volume, reason, "cleared")?;
+            } else {
+                self.db.forget_smart_volume(&key.series, &key.volume)?;
+            }
+        }
+        // Downloads no longer wanted, not yet begun, are dropped; so are ones
+        // lost on the way (Gromit closed during them) and not wanted now.
+        self.cancel_smart_downloads(&|k| plan.keeps(k));
+        let queued: HashSet<Key> = self.moe_jobs().iter().map(|j| Key::new(&j.series, &j.volume)).collect();
+        for (key, r) in &rows {
+            let path = moe::volume_path(&moe_dir, &key.series, &key.volume);
+            let lost = !plan.keeps(key) && !plan.clear.contains(key) && !queued.contains(key) && volume_bytes(&path).is_none();
+            if r.state == "fetched" && lost {
+                remove_volume_files(&path);
+                self.db.forget_smart_volume(&key.series, &key.volume)?;
+            }
+        }
+        for (key, why) in &plan.fetch {
+            if state_of(key) != Some("fetched") {
+                self.db.set_smart_volume(&key.series, &key.volume, why.reason(), "fetched")?;
+            }
+            let title = titles.get(key).cloned().unwrap_or_else(|| key.volume.clone());
+            self.queue_moe_download(key.series.clone(), key.volume.clone(), title, true)?;
+        }
+
+        let items = plan
+            .keep
+            .iter()
+            .map(|k| {
+                let key = Key::new(&k.series, &k.volume);
+                let reason = rows.get(&key).map_or(k.why.reason(), |r| if r.reason == "pick" { "pick" } else { "next" });
+                smart::ReportItem {
+                    title: titles.get(&key).cloned().unwrap_or_else(|| k.volume.clone()),
+                    book_id: book_at.get(&moe::volume_path(&moe_dir, &k.series, &k.volume)).map(|b| b.id.clone()),
+                    series: k.series.clone(),
+                    volume: k.volume.clone(),
+                    why: k.why,
+                    reason,
+                    bytes: k.bytes,
+                    here: k.here,
+                }
+            })
+            .collect();
+        if let Ok(mut kept) = self.smart.sizes.lock() {
+            *kept = sizes;
+        }
+        Ok(smart::Report {
+            ran_at: now,
+            budget,
+            used: plan.keep.iter().filter(|k| k.here).map(|k| k.bytes).sum(),
+            planned: plan.used,
+            waiting: plan.waiting,
+            picks_ready: built.is_some(),
+            items,
+            error: None,
+        })
+    }
+
+    /// Smart downloads' last report, with each volume's download as it is now.
+    fn smart_status(&self) -> Result<Value> {
+        let on = self.setting_bool(SMART_ON, false);
+        let running = self.smart.running.lock().map(|r| *r).unwrap_or(false);
+        let report = if on { self.smart.report.lock().map_err(|_| anyhow!("busy"))?.clone() } else { None };
+        let mut report = to_value(report)?;
+        if let Some(items) = report.get_mut("items").and_then(Value::as_array_mut) {
+            let jobs = self.moe_jobs();
+            let moe_dir = self.moe_dir();
+            let books: HashMap<String, String> = self.db.books()?.into_iter().map(|b| (b.path, b.id)).collect();
+            for item in items.iter_mut() {
+                let series = item["series"].as_str().unwrap_or_default().to_string();
+                let volume = item["volume"].as_str().unwrap_or_default().to_string();
+                let job = jobs.iter().find(|j| j.series == series && j.volume == volume);
+                item["job"] = job.map_or(Value::Null, |j| json!({ "state": j.state, "done": j.done, "total": j.total, "error": j.error }));
+                let path = moe::volume_path(&moe_dir, &series, &volume).to_string_lossy().into_owned();
+                if let Some(id) = books.get(&path) {
+                    item["bookId"] = json!(id);
+                    item["here"] = json!(true);
+                }
+            }
+        }
+        Ok(json!({ "on": on, "running": running, "report": report }))
     }
 
     // ---- suggestions from jiten.moe ---------------------------------------------
@@ -1656,6 +2153,45 @@ impl Backend {
             self.db.set_setting(INSIGHTS_SENT, &json!(last))?;
         }
         Ok(())
+    }
+}
+
+/// Setting: Smart downloads keep manga ready (smart.rs).
+const SMART_ON: &str = "smart.on";
+/// Setting: the room they may use, in GB.
+const SMART_GB: &str = "smart.gb";
+
+/// A catalog volume, as Smart downloads need it.
+struct SeriesVolume {
+    name: String,
+    pages: u64,
+    /// mokuro.moe hasn't read its text yet, so it can't be downloaded.
+    pending: bool,
+}
+
+/// A catalog volume's title in the library, as the catalog page names it:
+/// the series' Japanese title and the volume's number (none for a lone first volume).
+fn volume_title(series: &str, volume: &str, volumes: usize) -> String {
+    match volume_number(volume) {
+        Some(n) if !(volumes == 1 && n == 1) => format!("{series} {n}"),
+        _ => series.to_string(),
+    }
+}
+
+/// A downloaded catalog volume's size, its .cbz and .mokuro, when both are
+/// there (the .mokuro downloads first, so both means it's whole).
+fn volume_bytes(cbz: &Path) -> Option<u64> {
+    let size = |p: &Path| std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
+    Some(size(cbz)? + size(&cbz.with_extension("mokuro"))?)
+}
+
+/// Removes a catalog volume's files (and any partial download), and its series folder once empty.
+fn remove_volume_files(cbz: &Path) {
+    for file in [cbz.to_path_buf(), cbz.with_extension("mokuro"), cbz.with_extension("cbz.part"), cbz.with_extension("mokuro.part")] {
+        let _ = std::fs::remove_file(file);
+    }
+    if let Some(series) = cbz.parent() {
+        let _ = std::fs::remove_dir(series); // only if now empty
     }
 }
 

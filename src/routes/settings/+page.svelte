@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
-  import { api, type JitenAccount, type MiningStatus, type OcrStatus, type RecsStatus } from "$lib/api";
+  import { api, type JitenAccount, type MiningStatus, type OcrStatus, type RecsStatus, type SmartItem, type SmartStatus } from "$lib/api";
   import { ensureOcrModel, downloadPercent } from "$lib/manga/ocrModel";
   import { updates, checkForUpdates, installUpdate, loadVersion } from "$lib/updates.svelte";
   import { strings, i18n, ago } from "$lib/i18n.svelte";
@@ -106,6 +106,27 @@
       suggest: "Suggest Japanese novels to read next",
       suggestSub: "In the library, from jiten.moe: novels like the Japanese books you've read, near the difficulty you read comfortably. jiten.moe is sent those books' titles; your reading log stays on this PC",
       unhide: (n: number) => (n === 1 ? "Bring back 1 hidden suggestion" : `Bring back ${n} hidden suggestions`),
+      // Smart downloads
+      smart: "Smart downloads",
+      smartOn: "Keep manga ready to read",
+      smartOnSub:
+        "Downloads the next volumes of the manga you're reading, and the first volume of your For you picks, from mokuro.moe before you need them. Volumes you add yourself are left alone",
+      room: "Space to use",
+      gb: (n: number) => `${n} GB`,
+      roomSub: "When it's full, volumes Gromit fetched that you've finished make room first. Any with your notes or highlights become yours and stay",
+      using: (used: string, budget: string) => `${used} of ${budget}`,
+      ready: (n: number) => (n === 1 ? "1 volume ready" : `${n} volumes ready`),
+      coming: (n: number) => `${n} on the way`,
+      waiting: (n: number) => (n === 1 ? "1 more wanted, but there's no room" : `${n} more wanted, but there's no room`),
+      smartCheck: "Check now",
+      smartLooking: "Looking…",
+      smartLooked: (ago: string) => `Looked ${ago}`,
+      noPicks: "For you picks join in once the Mokuro catalog has fetched its suggestions: open it once.",
+      nothingYet: "Nothing to fetch yet. Read a volume from the Mokuro catalog and the next ones follow.",
+      why: { reading: "Reading", next: "Next", pick: "For you", earlier: "Earlier", finished: "Finished" } as Record<string, string>,
+      queued: "Queued",
+      failed: "Failed",
+      kept: (n: number) => `What's kept (${n})`,
       // Matcha
       matcha: "Matcha devices",
       server: "Sync server",
@@ -288,6 +309,25 @@
       suggest: "次に読む小説を提案する",
       suggestSub: "ライブラリに、jiten.moe から、読んだ日本語の本に近く、無理なく読める難しさの小説を表示します。jiten.moe にはその本のタイトルが送られます。読書記録はこのPCから出ません",
       unhide: (n: number) => `非表示にした提案（${n}件）を戻す`,
+      smart: "スマートダウンロード",
+      smartOn: "漫画をすぐ読めるようにしておく",
+      smartOnSub: "読んでいる漫画の次の巻と、おすすめの第1巻を、必要になる前にmokuro.moeからダウンロードしておきます。自分で追加した巻はそのままです",
+      room: "使う容量",
+      gb: (n: number) => `${n} GB`,
+      roomSub: "いっぱいになると、Gromitが取得して読み終えた巻から片付けます。メモやハイライトのある巻はあなたのものとして残ります",
+      using: (used: string, budget: string) => `${budget}中 ${used}`,
+      ready: (n: number) => `${n}巻 準備済み`,
+      coming: (n: number) => `${n}巻 ダウンロード中`,
+      waiting: (n: number) => `ほかに${n}巻ありますが、容量が足りません`,
+      smartCheck: "今すぐ確認",
+      smartLooking: "確認中…",
+      smartLooked: (ago: string) => `${ago}に確認`,
+      noPicks: "おすすめは、Mokuroカタログが提案を取得してから加わります。一度開いてください。",
+      nothingYet: "まだ取得するものはありません。Mokuroカタログの巻を読むと、次の巻が続きます。",
+      why: { reading: "読書中", next: "次巻", pick: "おすすめ", earlier: "以前の分", finished: "読了" } as Record<string, string>,
+      queued: "待機中",
+      failed: "失敗",
+      kept: (n: number) => `保存中の巻（${n}）`,
       matcha: "Matcha端末",
       server: "同期サーバー",
       user: "ユーザー名",
@@ -516,6 +556,60 @@
     jitenNote = t.s.forgotten;
   }
 
+  // ---- smart downloads ---------------------------------------------------------
+
+  let smart = $state<SmartStatus | null>(null);
+  /** The room's choices, in GB. */
+  const ROOM_STEPS = [1, 2, 3, 5, 10, 15, 20, 30, 50, 75, 100, 200];
+  const roomStep = $derived.by(() => {
+    const gb = settings["smart.gb"];
+    let best = 0;
+    ROOM_STEPS.forEach((s, i) => {
+      if (Math.abs(s - gb) < Math.abs(ROOM_STEPS[best] - gb)) best = i;
+    });
+    return best;
+  });
+  const smartItems = $derived(smart?.on ? (smart.report?.items ?? []) : []);
+  const smartReady = $derived(smartItems.filter((i) => i.here));
+  const smartReadyBytes = $derived(smartReady.reduce((sum, i) => sum + i.bytes, 0));
+  const smartBudget = $derived(smart?.report?.budget ?? settings["smart.gb"] * 1024 ** 3);
+  const share = (bytes: number) => `${Math.min(100, (bytes / Math.max(1, smartBudget)) * 100)}%`;
+
+  /** 820 MB, 3.4 GB (as Explorer counts them). */
+  function size(bytes: number): string {
+    return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
+  }
+
+  /** A volume's state: ready, or how its download is going. */
+  function smartState(i: SmartItem): string {
+    if (i.here) return "";
+    if (i.job?.state === "downloading") return `${i.job.total ? Math.floor((i.job.done / i.job.total) * 100) : 0}%`;
+    if (i.job?.state === "failed") return t.s.failed;
+    return t.s.queued;
+  }
+
+  function loadSmart() {
+    if (!settings["smart.on"]) {
+      smart = null;
+      return;
+    }
+    api.smartStatus().then((s) => (smart = s)).catch(() => {});
+  }
+
+  async function setSmart(key: "smart.on" | "smart.gb", value: boolean | number) {
+    await setSetting(key, value as never);
+    loadSmart();
+  }
+
+  /** When "Check now" was pressed: it's looking until a run newer than that reports. */
+  let checkedAt = $state(0);
+  const looking = $derived(!!smart?.running || (checkedAt > 0 && (smart?.report?.ranAt ?? 0) < checkedAt));
+
+  async function checkSmart() {
+    checkedAt = Date.now();
+    await api.smartRun().catch(() => {});
+  }
+
   /** A change to which cards go: the next send takes all of them. */
   function setCards(key: "jiten.ankiQuery" | "jiten.wordField" | "jiten.readingField", value: string, fallback: string) {
     const v = value.trim();
@@ -541,9 +635,11 @@
       api.miningStatus().then((s) => (mining = s)).catch(() => {});
     };
     pollRelay();
+    loadSmart();
     const timer = setInterval(() => {
       now = Date.now();
       pollRelay();
+      loadSmart();
     }, 3_000);
     return () => {
       clearInterval(timer);
@@ -795,6 +891,63 @@
         </label>
       </Section>
 
+      <Section id="s-smart" title={t.s.smart} color="blue" icon="download">
+        <Switch checked={settings["smart.on"]} label={t.s.smartOn} sub={t.s.smartOnSub} onchange={(v) => setSmart("smart.on", v)} />
+        {#if settings["smart.on"]}
+          <label class="field">
+            <span class="spread"><span>{t.s.room}</span><span class="value">{t.s.gb(settings["smart.gb"])}</span></span>
+            <input
+              type="range"
+              min="0"
+              max={ROOM_STEPS.length - 1}
+              step="1"
+              value={roomStep}
+              oninput={(e) => (settings["smart.gb"] = ROOM_STEPS[Number(e.currentTarget.value)])}
+              onchange={(e) => setSmart("smart.gb", ROOM_STEPS[Number(e.currentTarget.value)])}
+            />
+          </label>
+          <p class="hint">{t.s.roomSub}</p>
+          {#if smart?.report}
+            {@const report = smart.report}
+            <div class="divider">
+              <div class="meter" aria-hidden="true">
+                <span class="planned" style:width={share(report.planned)}></span>
+                <span class="ready" style:width={share(smartReadyBytes)}></span>
+              </div>
+              <div class="spread hint">
+                <span>
+                  {t.s.ready(smartReady.length)}{#if smartItems.length > smartReady.length}&nbsp;· {t.s.coming(smartItems.length - smartReady.length)}{/if}
+                </span>
+                <span>{t.s.using(size(smartReadyBytes), t.s.gb(settings["smart.gb"]))}</span>
+              </div>
+            </div>
+            {#if report.error}<p class="err" role="alert">{report.error}</p>{/if}
+            {#if report.waiting > 0}<p class="hint">{t.s.waiting(report.waiting)}</p>{/if}
+            {#if smartItems.length === 0 && !report.error}<p class="hint">{t.s.nothingYet}</p>{/if}
+            {#if !report.picksReady}<p class="hint">{t.s.noPicks}</p>{/if}
+            {#if smartItems.length}
+              <details class="kept">
+                <summary class="hint">{t.s.kept(smartItems.length)}</summary>
+                <ul>
+                  {#each smartItems as i (i.series + "\u0000" + i.volume)}
+                    <li>
+                      <span class="grow" lang="ja">{i.title}</span>
+                      <span class="why {i.why}">{t.s.why[i.why] ?? i.why}</span>
+                      <small>{size(i.bytes)}</small>
+                      {#if !i.here}<small class="state">{smartState(i)}</small>{/if}
+                    </li>
+                  {/each}
+                </ul>
+              </details>
+            {/if}
+          {/if}
+          <div class="row">
+            <span class="grow hint">{looking ? t.s.smartLooking : smart?.report ? t.s.smartLooked(ago(smart.report.ranAt, now)) : ""}</span>
+            <button type="button" class="gel toggle small" disabled={looking} onclick={checkSmart}><Icon name="sync" size={16} />{t.s.smartCheck}</button>
+          </div>
+        {/if}
+      </Section>
+
       <Section id="s-matcha" title={t.s.matcha} color="lime" icon="ereader">
         {#if syncConfigured()}
           <div class="banner">
@@ -1034,8 +1187,101 @@
   .cards > :not(summary) {
     margin-top: 8px;
   }
+  /* Smart downloads: the room, what's here and what's on its way. */
+  .meter {
+    position: relative;
+    height: 10px;
+    margin-bottom: 6px;
+    border-radius: 999px;
+    background: #d3e4ee;
+    overflow: hidden;
+  }
+  .meter span {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 999px;
+  }
+  .meter .planned {
+    background: repeating-linear-gradient(135deg, #b6dcf2 0 6px, #d9edf8 6px 12px);
+  }
+  .meter .ready {
+    background: linear-gradient(180deg, #8fd0f5, #2b8fd0);
+  }
+  .kept ul {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 280px;
+    overflow-y: auto;
+  }
+  .kept li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 8px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.6);
+    font-size: 13px;
+  }
+  .kept li .grow {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .kept small {
+    font-size: 11.5px;
+    color: #31506a;
+    white-space: nowrap;
+  }
+  .why {
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    color: #0b2a45;
+    background: #e3f2fb;
+    border: 1px solid #b4d8ee;
+  }
+  .why.pick {
+    background: #f3e9fd;
+    border-color: #cdb1ee;
+  }
+  .why.finished,
+  .why.earlier {
+    opacity: 0.7;
+  }
 
   :global(:root[data-theme="teatime"]) {
+    .meter {
+      background: var(--tt-dimple);
+      box-shadow: inset 0 1px 2px rgba(110, 70, 25, 0.3);
+    }
+    .meter .planned {
+      background: repeating-linear-gradient(135deg, #f6dfa2 0 6px, #fcf0cc 6px 12px);
+    }
+    .meter .ready {
+      background: var(--tt-scarf);
+    }
+    .kept li {
+      background: var(--tt-paper);
+    }
+    .kept small {
+      color: var(--tt-milky);
+    }
+    .why {
+      color: var(--tt-tea);
+      background: #fff8e8;
+      border-color: #d6b77b;
+    }
+    .why.pick {
+      background: #f8e2da;
+      border-color: #d99a86;
+    }
     .head p,
     .device small {
       color: var(--tt-milky);

@@ -43,6 +43,11 @@ Screenshots are of public-domain books from [Aozora Bunko](https://www.aozora.gr
   - **The [mokuro.moe](https://mokuro.moe/catalog/) catalog:** browse over a thousand series by popularity (AniList members), rating, genre or how easy they are for you, and add volumes to the library in one click. The catalog, each series and the covers are kept on disk, so it opens at once and refreshes behind the grid.
   - **Difficulty and what you know:** each series' [jiten.moe](https://jiten.moe) difficulty and, with your jiten API key, the share of its words you know and about how many new words a page. Editions of one work are grouped.
   - **For you:** three picks at the top of the catalog, from your taste (Tidepool's log of what you read and watch, your jiten list, what you read in Gromit) and the right difficulty for you, plus one outside your usual stories. They learn from what you open, add, read and dismiss.
+  - **Smart downloads,** as Netflix has them: give Gromit some room (Sync & settings → Smart downloads, 1 to 200 GB) and it keeps manga downloaded before you need it.
+    - The next volumes of each series you're reading, most recently read first: one ahead while you're trying a series, five once you're into it. Then the first volume of your For you picks.
+    - When the room is full, volumes it fetched that you've finished go first, a day after you last opened them. Volumes you added yourself use none of the room and are never touched.
+    - A volume with your notes or highlights becomes yours. One you remove isn't fetched again, and a pick you dismiss goes.
+    - In the library they're marked *Up next* or *For you*, and unopened picks wait on their own For you shelf. Volumes you add from the catalog download before them.
   - **Your Anki words go to jiten** each week (reviewed cards only, as jiten's own Anki import sends them), so what you know stays current. Settings → jiten.moe chooses the cards.
   - **OCR for everything else:** [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga), a 23 MB detector and recognizer fine-tuned on manga. It runs on your PC, about a page every 0.1 s, and is downloaded from Hugging Face the first time a page needs it.
   - Scanned PDFs are read in the background.
@@ -105,7 +110,7 @@ To open a book straight away, pass it on the command line: `gromit-reader book.e
 - `library.sqlite`: your books, places, notes, highlights, settings and the OCR cache.
 - `reading-log.sqlite`: one row per page read, which Tidepool can absorb.
 - `ppocr-manga\v0.3\`: the OCR model, downloaded from Hugging Face and checked against pinned SHA-256s.
-- `mokuro.moe\`: volumes added from the catalog, each a `.cbz` with its `.mokuro`.
+- `mokuro.moe\`: volumes added from the catalog (by you or by Smart downloads), each a `.cbz` with its `.mokuro`.
 - `cache\mokuro.moe\`: the catalog, series and covers as last fetched (safe to delete).
 - `cache\jiten\` and `cache\anilist\`: jiten.moe's manga decks, AniList's members and recommendations, your taste anchors, and when your Anki words last went to jiten (safe to delete).
 

@@ -16,6 +16,7 @@ pub mod jiten_anki;
 pub mod jiten_manga;
 pub mod moe;
 pub mod recs;
+pub mod smart;
 pub mod tidepool;
 mod hachidori;
 pub mod mining;
@@ -327,6 +328,7 @@ pub fn run() {
                 *files = launch_files(std::env::args().skip(1));
             }
             let backend = Arc::new(backend);
+            backend.start_smart();
             let for_relay = backend.clone();
             let setting = move |key: &str| for_relay.db.setting(key).ok().flatten().and_then(|v| v.as_bool()).unwrap_or(true);
             app.manage(RelayStatus(relay::supervise(move || setting(RELAY_SETTING) && setting(LINK_SETTING))));

@@ -26,6 +26,7 @@ fn main() {
     let dir = PathBuf::from(args.next().expect("usage: gromit-devserver <data dir> [port]"));
     let port: u16 = args.next().and_then(|p| p.parse().ok()).unwrap_or(1430);
     let backend = Arc::new(Backend::open(dir.clone()).expect("opening the data folder"));
+    backend.start_smart();
     let server = tiny_http::Server::http(("127.0.0.1", port)).expect("starting the server");
     println!("gromit-devserver on http://127.0.0.1:{port}, data in {}", dir.display());
     for mut request in server.incoming_requests() {

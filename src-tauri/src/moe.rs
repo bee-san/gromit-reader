@@ -279,6 +279,8 @@ pub struct Job {
     pub total: u64,
     pub error: Option<String>,
     pub book_id: Option<String>,
+    /// Smart downloads queued it (smart.rs); volumes you add go first.
+    pub smart: bool,
 }
 
 #[cfg(test)]

@@ -71,6 +71,10 @@ const DEFAULTS = {
   "jiten.ankiQuery": "Expression:_* -is:new -is:suspended",
   "jiten.wordField": "Expression",
   "jiten.readingField": "ExpressionReading",
+  /** Smart downloads: keep the next volumes of the manga you're reading, and the For you picks' first volumes, downloaded (smart.rs). */
+  "smart.on": false,
+  /** The room they may use, in GB. */
+  "smart.gb": 10,
 };
 
 export type Settings = typeof DEFAULTS;

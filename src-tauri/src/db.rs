@@ -103,6 +103,18 @@ CREATE TABLE rec_events (           -- the catalog's For you picks, and what you
   data   TEXT                       -- JSON; for 'shown': the slot, the score's parts, difficulty and target
 );
 CREATE INDEX rec_events_by_series ON rec_events (series, at);
+", "
+CREATE TABLE smart_volumes (        -- mokuro.moe volumes Smart downloads chose (smart.rs)
+  series     TEXT NOT NULL,
+  volume     TEXT NOT NULL,
+  reason     TEXT NOT NULL,         -- next (a series you're reading) or pick (For you)
+  state      TEXT NOT NULL CHECK (state IN ('fetched', 'cleared', 'removed')),
+                                    -- fetched: Gromit's, here or on its way; cleared: finished, then removed
+                                    -- to make room; removed: you removed it, so it isn't fetched again
+  added_at   INTEGER NOT NULL,      -- unix ms
+  changed_at INTEGER NOT NULL,
+  PRIMARY KEY (series, volume)
+);
 "];
 
 const LOG_MIGRATIONS: &[&str] = &["
@@ -381,6 +393,18 @@ pub struct RecEvent {
     /// shown, opened, added or dismissed.
     pub kind: String,
     pub data: Option<String>,
+}
+
+/// A mokuro.moe volume Smart downloads chose (smart.rs).
+#[derive(Clone, Debug)]
+pub struct SmartVolume {
+    pub series: String,
+    pub volume: String,
+    /// next or pick.
+    pub reason: String,
+    /// fetched, cleared or removed.
+    pub state: String,
+    pub changed_at: i64,
 }
 
 /// The reading-time rule shared by every statistic: pages shown for under 2 s
@@ -916,6 +940,45 @@ impl Db {
     pub fn clear_rec_events(&self) -> Result<()> {
         self.library()?.execute("DELETE FROM rec_events", [])?;
         Ok(())
+    }
+
+    /// The volumes Smart downloads chose, cleared, or saw you remove.
+    pub fn smart_volumes(&self) -> Result<Vec<SmartVolume>> {
+        let conn = self.library()?;
+        let mut stmt = conn.prepare("SELECT series, volume, reason, state, changed_at FROM smart_volumes ORDER BY added_at")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(SmartVolume { series: r.get(0)?, volume: r.get(1)?, reason: r.get(2)?, state: r.get(3)?, changed_at: r.get(4)? })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Notes a volume as Smart downloads' (fetched), cleared once finished, or removed by you.
+    pub fn set_smart_volume(&self, series: &str, volume: &str, reason: &str, state: &str) -> Result<()> {
+        let now = now_ms();
+        self.library()?.execute(
+            "INSERT INTO smart_volumes (series, volume, reason, state, added_at, changed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+             ON CONFLICT (series, volume) DO UPDATE SET reason = excluded.reason, state = excluded.state, changed_at = excluded.changed_at",
+            params![series, volume, reason, state, now],
+        )?;
+        Ok(())
+    }
+
+    /// Makes a volume yours: Smart downloads forgets it.
+    pub fn forget_smart_volume(&self, series: &str, volume: &str) -> Result<()> {
+        self.library()?
+            .execute("DELETE FROM smart_volumes WHERE series = ?1 AND volume = ?2", params![series, volume])?;
+        Ok(())
+    }
+
+    /// The file each book in the reading log was read from, and when last, so
+    /// reading still counts towards its series once the book has left the library.
+    pub fn read_paths(&self) -> Result<Vec<(String, String, i64)>> {
+        let conn = self.log()?;
+        let mut stmt = conn.prepare("SELECT book_id, MAX(book_path), MAX(ended_at) FROM pages_read GROUP BY book_id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// Pages read in any of these books since a moment (unix ms).

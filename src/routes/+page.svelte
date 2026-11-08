@@ -13,6 +13,7 @@
     type DevicePosition,
     type LibraryNote,
     type ReadingStats,
+    type SmartItem,
     type Suggestion,
     type Suggestions,
   } from "$lib/api";
@@ -28,7 +29,7 @@
   import Icon from "$lib/Icon.svelte";
   import { theme } from "$lib/theme.svelte";
 
-  type Shelf = "all" | "reading" | "ja" | "en" | "manga" | "finished";
+  type Shelf = "all" | "reading" | "ja" | "en" | "manga" | "finished" | "foryou";
 
   let books = $state<Book[]>([]);
   let stats = $state<ReadingStats>({ days: [], books: [] });
@@ -41,6 +42,8 @@
   let brokenCovers = $state<Record<string, boolean>>({});
   let menuFor = $state<string | null>(null);
   let suggested = $state<Suggestions | null>(null);
+  /** Volumes Smart downloads keep, by book ID. */
+  let smartBooks = $state<Map<string, SmartItem>>(new Map());
   let morePicks = $state(false);
   let brokenPickCovers = $state<Record<number, boolean>>({});
   /** Counts requests for suggestions, so an older answer can't replace a newer one. */
@@ -90,10 +93,16 @@
     return parts.length >= 3 && parts.at(-3) === "mokuro.moe" ? (parts.at(-2) ?? null) : null;
   }
 
+  /** A For you pick Smart downloads fetched that you haven't opened: on its own shelf until you do. */
+  const waitingPick = (b: Book) => !b.lastOpenedAt && smartBooks.get(b.id)?.reason === "pick";
+  const picksWaiting = $derived(books.filter(waitingPick).length);
+
   const shelved = $derived.by(() => {
     const q = ui.search.trim().toLowerCase();
     return books.filter((b) => {
       if (q && !searchText(b).includes(q)) return false;
+      if (shelf === "foryou") return waitingPick(b);
+      if (!q && waitingPick(b)) return false;
       const lang = primaryLanguage(b.language);
       switch (shelf) {
         case "reading":
@@ -122,7 +131,10 @@
     { id: "en", label: () => tr.s.shelfEnglish },
     { id: "manga", label: () => tr.s.shelfManga },
     { id: "finished", label: () => tr.s.shelfFinished },
+    { id: "foryou", label: () => tr.s.shelfForYou },
   ];
+  // The For you shelf shows only while it has something on it.
+  const shownShelves = $derived(shelves.filter((s) => s.id !== "foryou" || picksWaiting > 0 || shelf === "foryou"));
 
   function pct(b: Book) {
     return Math.round(Math.min(1, Math.max(0, b.progress)) * 100);
@@ -171,6 +183,10 @@
     }
     api.readingStats().then((s) => (stats = s)).catch(() => {});
     api.libraryNotes(["highlight"]).then((h) => (highlights = h)).catch(() => {});
+    api
+      .smartStatus()
+      .then((s) => (smartBooks = new Map((s.on ? (s.report?.items ?? []) : []).filter((i) => i.bookId).map((i) => [i.bookId!, i]))))
+      .catch(() => {});
     loadSuggestions();
   }
 
@@ -497,7 +513,7 @@
     <div class="shelf-head">
       <h2 id="shelves-title">{tr.s.shelves} <span class="count">{tr.s.bookCount(shelved.length)}</span></h2>
       <div class="tabs" role="group" aria-label={tr.s.shelves}>
-        {#each shelves as s (s.id)}
+        {#each shownShelves as s (s.id)}
           <button type="button" class="tab" aria-pressed={shelf === s.id} onclick={() => (shelf = s.id)}>{s.label()}</button>
         {/each}
       </div>
@@ -540,6 +556,7 @@
         {#each shelved as b (b.id)}
           {@const ahead = aheadDevice(b)}
           {@const series = seriesOf(b)}
+          {@const smart = smartBooks.get(b.id)}
           <li
             class="item"
             oncontextmenu={(e) => {
@@ -554,6 +571,7 @@
                   {#if b.format === "comic"}<span class="badge ocr">{tr.s.formatOcr}</span>{/if}
                   {#if b.format === "pdf"}<span class="badge ocr">{tr.s.formatPdf} · {tr.s.formatOcr}</span>{/if}
                   {#if ahead}<span class="badge dev"><Icon name="ereader" size={11} />{shortDevice(ahead.device)} · {Math.round(ahead.percentage * 100)}%</span>{/if}
+                  {#if smart}<span class="badge smart" title={tr.s.smartBadge}><Icon name="download" size={11} />{smart.reason === "pick" ? tr.s.smartPick : tr.s.smartNext}</span>{/if}
                 </span>
                 {#if primaryLanguage(b.language) === "en"}<span class="badge en">EN</span>{/if}
               </span>
@@ -1117,6 +1135,10 @@
     background: linear-gradient(180deg, #ffffff, #cdeefd);
     border-color: #4ea7d8;
   }
+  .badge.smart {
+    background: linear-gradient(180deg, #ffffff, #e9dcfb);
+    border-color: #a585d8;
+  }
   .badge.en {
     position: absolute;
     left: 6px;
@@ -1529,6 +1551,11 @@
       color: var(--tt-cream-ink);
       background: var(--tt-moss);
       border-color: var(--tt-moss-deep);
+    }
+    .badge.smart {
+      color: var(--tt-cream-ink);
+      background: var(--tt-jam);
+      border-color: var(--tt-jam-deep);
     }
     .track {
       height: 8px;

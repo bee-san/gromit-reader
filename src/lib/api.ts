@@ -332,6 +332,49 @@ export interface MoeJob {
   bookId: string | null;
 }
 
+/** A volume Smart downloads keep ready (smart.rs). */
+export interface SmartItem {
+  series: string;
+  volume: string;
+  /** Its title in the library. */
+  title: string;
+  /**
+   * Why it's kept: reading (yours to finish, whatever the room), next (ahead in a series you're
+   * reading), pick (For you), earlier (fetched before, still unopened), finished (first to go).
+   */
+  why: "reading" | "next" | "pick" | "earlier" | "finished";
+  /** What it was fetched for. */
+  reason: "next" | "pick";
+  bytes: number;
+  here: boolean;
+  bookId: string | null;
+  /** Its download, while it's on its way. */
+  job: { state: MoeJob["state"]; done: number; total: number; error: string | null } | null;
+}
+
+export interface SmartReport {
+  ranAt: number;
+  /** The room, in bytes. */
+  budget: number;
+  /** What Gromit's volumes take now… */
+  used: number;
+  /** …and once the downloads are done. */
+  planned: number;
+  /** Volumes wanted that there's no room for. */
+  waiting: number;
+  /** For you picks were ready; they come once the catalog has fetched jiten.moe's data. */
+  picksReady: boolean;
+  items: SmartItem[];
+  error: string | null;
+}
+
+export interface SmartStatus {
+  on: boolean;
+  running: boolean;
+  /** The last run; null before the first, and while off. */
+  report: SmartReport | null;
+}
+
 /** A cover from mokuro.moe's catalog (a small JPEG/WebP), through Gromit's cover cache. */
 export const moeCover = (path: string) => bookUrl("_moe", `cover/${path}`);
 
@@ -539,6 +582,10 @@ export const api = {
   /** Queues a volume's download; it joins the library, as `title`, when it's done. */
   moeDownload: (series: string, volume: string, title: string) => call<MoeJob[]>("moe_download", { series, volume, title }),
   moeJobs: () => call<MoeJob[]>("moe_jobs"),
+  /** Smart downloads: what they keep ready, and their downloads. */
+  smartStatus: () => call<SmartStatus>("smart_status"),
+  /** Asks Smart downloads to look again now. */
+  smartRun: () => call<void>("smart_run"),
   /** Japanese novels to try next, from jiten.moe; kept on disk, so quick after the first time. */
   suggestions: () => call<Suggestions>("suggestions"),
   /** Starts downloading the OCR model, if it isn't here or on its way. */
