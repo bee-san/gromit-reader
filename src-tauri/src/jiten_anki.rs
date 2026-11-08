@@ -9,7 +9,7 @@
 //! written), with one difference: it takes the HTML out of the fields first.
 //! Many notes keep their word as `<div>あいて</div>`, which jiten would skip.
 
-use crate::jiten::{self, iso_of_ms};
+use crate::jiten_manga::{self, iso_of_ms};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -269,7 +269,7 @@ pub fn send(key: &str, opts: &Options, since: Option<i64>, now: i64, progress: i
     progress("send", 0, words.len());
     for (i, batch) in words.chunks(JITEN_BATCH).enumerate() {
         let body = json!({ "cards": batch, "overwrite": true, "parseWords": false });
-        let r = jiten::post("/api/user/vocabulary/import-from-anki", key, &body)?;
+        let r = jiten_manga::post("/api/user/vocabulary/import-from-anki", key, &body)?;
         sent.imported += int(&r, "imported");
         sent.updated += int(&r, "updated");
         sent.skipped += int(&r, "skipped");

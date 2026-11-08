@@ -8,7 +8,7 @@
 //! catalog shows them as one work with its editions.
 
 use crate::anilist::Media;
-use crate::jiten::Deck;
+use crate::jiten_manga::Deck;
 use serde_json::Value;
 use std::collections::HashMap;
 

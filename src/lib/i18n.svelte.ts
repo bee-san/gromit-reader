@@ -3,6 +3,8 @@
  * follows the EN / 日本語 switch in the title bar and in Settings.
  */
 
+import { roughly } from "./format";
+
 export type Lang = "en" | "ja";
 
 const en = {
@@ -85,6 +87,26 @@ const en = {
   removeConfirm: (title: string) => `Remove “${title}” from the library? Its notes and highlights go too. The file stays where it is.`,
   markFinished: "Mark as finished",
   markUnfinished: "Mark as not finished",
+  // Suggestions (jiten.moe)
+  tryNext: "Try next",
+  tryNextSub: "Japanese novels like ones you've read, near your level · from jiten.moe",
+  becauseYouRead: (title: string) => `Because you read ${title}`,
+  aboutLike: (title: string) => `About like ${title}`,
+  bitHarder: (title: string) => `A bit harder than ${title}`,
+  harder: (title: string) => `Harder than ${title}`,
+  easier: (title: string) => `Easier than ${title}`,
+  sameLevel: "About as hard",
+  bitHarderPlain: "A bit harder",
+  harderPlain: "Harder",
+  easierPlain: "Easier",
+  atPace: (ms: number) => `${roughly(ms)} at your pace`,
+  difficultyOf: (n: string) => `Difficulty ${n} of 5 on jiten.moe`,
+  openOnJiten: (title: string) => `${title} — open on jiten.moe`,
+  notInterested: "Not interested",
+  moreSuggestions: (n: number) => `${n} more`,
+  fewerSuggestions: "Fewer",
+  suggestFromBook: "Suggest books like this",
+  dontSuggestFromBook: "Don't suggest books like this",
   // Formats
   formatManga: "Manga",
   formatPdf: "PDF",
@@ -170,6 +192,28 @@ const ja: Strings = {
   removeConfirm: (title) => `「${title}」をライブラリから削除しますか？メモとハイライトも削除されます。ファイルはそのまま残ります。`,
   markFinished: "読了にする",
   markUnfinished: "読了を取り消す",
+  tryNext: "次に読むなら",
+  tryNextSub: "読んだ本に近く、今のレベルに合う小説 · jiten.moe より",
+  becauseYouRead: (title) => `『${title}』を読んだあなたに`,
+  aboutLike: (title) => `『${title}』と同じくらい`,
+  bitHarder: (title) => `『${title}』より少し難しい`,
+  harder: (title) => `『${title}』より難しい`,
+  easier: (title) => `『${title}』より易しい`,
+  sameLevel: "同じくらいの難しさ",
+  bitHarderPlain: "少し難しい",
+  harderPlain: "難しい",
+  easierPlain: "易しい",
+  atPace: (ms) => {
+    const minutes = Math.max(1, Math.round(ms / 60_000));
+    return minutes < 60 ? `いつものペースで約${minutes}分` : `いつものペースで約${Math.round(minutes / 60)}時間`;
+  },
+  difficultyOf: (n) => `jiten.moe の難易度 ${n}（5段階）`,
+  openOnJiten: (title) => `${title} — jiten.moe で開く`,
+  notInterested: "興味なし",
+  moreSuggestions: (n) => `ほか${n}冊`,
+  fewerSuggestions: "閉じる",
+  suggestFromBook: "この本をもとに提案する",
+  dontSuggestFromBook: "この本をもとに提案しない",
   formatManga: "漫画",
   formatPdf: "PDF",
   formatOcr: "OCR",

@@ -9,7 +9,7 @@
 //! novel you spent 100 hours in say something about manga.
 
 use crate::catalog::{normalize, Catalog, Entry};
-use crate::jiten::{AnchorDeck, Deck};
+use crate::jiten_manga::{AnchorDeck, Deck};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 

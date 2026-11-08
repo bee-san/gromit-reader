@@ -13,6 +13,7 @@ pub mod enrich;
 pub mod epub;
 pub mod jiten;
 pub mod jiten_anki;
+pub mod jiten_manga;
 pub mod moe;
 pub mod recs;
 pub mod tidepool;

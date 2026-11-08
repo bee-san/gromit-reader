@@ -238,14 +238,33 @@ fn days_json(days: &[(String, i64)]) -> Vec<Value> {
     days.iter().map(|(d, s)| json!({ "date": d, "seconds": s })).collect()
 }
 
+/// What became of an insights upload.
+#[derive(Debug, PartialEq)]
+pub enum Insights {
+    /// Sent, up to this day (None when there was no day to send).
+    Sent(Option<String>),
+    /// The server keeps no reading time: a plain KOReader sync server (Matcha's
+    /// "KoSync" kind), which answers 404. Matcha sends none to one either.
+    NotKept,
+}
+
 /// Sends reading time the way Matcha does (src/stats/StatsSync.cpp): the
 /// days from `sent` (the last day sent before, again, as its minutes may have
 /// grown; everything when empty) on. Each book goes as items of 20 days, five
 /// items a request, with one item even when it has no new day, as its totals
 /// still change; then the totals, 20 days a request. The server keeps the
-/// larger value for a day sent twice. Returns the last day sent.
-pub fn put_insights(account: &Account, books: &[BookInsight], global: &GlobalInsight, sent: &str) -> Result<Option<String>> {
+/// larger value for a day sent twice.
+pub fn put_insights(account: &Account, books: &[BookInsight], global: &GlobalInsight, sent: &str) -> Result<Insights> {
     use base64::Engine;
+    // The reply's body, or None from a server without these endpoints.
+    let send = |path: &str, body: &Value, what: &str| -> Result<Option<String>> {
+        let (status, text) = put(account, path, body)?;
+        if status == 404 {
+            return Ok(None);
+        }
+        ok(status, &text, what)?;
+        Ok(Some(text))
+    };
     let new_days = |daily: &[(String, i64)]| daily.iter().filter(|(d, _)| d.as_str() >= sent).cloned().collect::<Vec<_>>();
     let mut last: Option<String> = None;
     let mut items = Vec::new();
@@ -271,12 +290,14 @@ pub fn put_insights(account: &Account, books: &[BookInsight], global: &GlobalIns
         }
     }
     if !docs.is_empty() {
-        let (status, body) = put(account, "/api/v1/documents", &json!({ "items": docs }))?;
-        ok(status, &body, "Sending the book list")?;
+        if send("/api/v1/documents", &json!({ "items": docs }), "Sending the book list")?.is_none() {
+            return Ok(Insights::NotKept);
+        }
     }
     for batch in items.chunks(ITEMS_PER_UPLOAD) {
-        let (status, body) = put(account, "/api/v1/stats/books", &json!({ "device_id": account.device_id, "items": batch }))?;
-        ok(status, &body, "Sending reading time")?;
+        let Some(body) = send("/api/v1/stats/books", &json!({ "device_id": account.device_id, "items": batch }), "Sending reading time")? else {
+            return Ok(Insights::NotKept);
+        };
         if !accepted(&body, "accepted", batch.len()) {
             return Err(anyhow!("The sync server didn't accept every book's reading time"));
         }
@@ -298,8 +319,9 @@ pub fn put_insights(account: &Account, books: &[BookInsight], global: &GlobalIns
             "anchor_day": global.anchor_day, "history_b64": history,
             "streak": global.longest_streak, "dow": global.dow, "tod": global.tod, "daily": days_json(chunk),
         });
-        let (status, text) = put(account, "/api/v1/stats/global", &body)?;
-        ok(status, &text, "Sending reading totals")?;
+        let Some(text) = send("/api/v1/stats/global", &body, "Sending reading totals")? else {
+            return Ok(Insights::NotKept);
+        };
         if !accepted(&text, "accepted_daily", chunk.len()) {
             return Err(anyhow!("The sync server didn't accept every day's reading time"));
         }
@@ -307,7 +329,7 @@ pub fn put_insights(account: &Account, books: &[BookInsight], global: &GlobalIns
     if let Some((d, _)) = days.last() {
         last = last.max(Some(d.clone()));
     }
-    Ok(last)
+    Ok(Insights::Sent(last))
 }
 
 #[cfg(test)]
@@ -317,8 +339,9 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
-    /// A CrossPoint stand-in: records each PUT (path, body) and accepts all of it.
-    fn fake_server() -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+    /// A CrossPoint stand-in: records each PUT (path, body) and accepts all of
+    /// it. As a plain KOReader server (`kosync`) it has no /api/v1 at all.
+    fn fake_server(kosync: bool) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -350,8 +373,9 @@ mod tests {
                     _ => json!({}),
                 }
                 .to_string();
+                let status = if kosync && path.starts_with("/api/") { "404 Not Found" } else { "200 OK" };
                 log.lock().unwrap().push((path, body));
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
             }
         });
         (url, seen)
@@ -359,7 +383,7 @@ mod tests {
 
     #[test]
     fn insights_go_up_in_matcha_sized_batches() {
-        let (server, seen) = fake_server();
+        let (server, seen) = fake_server(false);
         let account = Account { server, user: "u".into(), key: md5_hex("p"), device_id: "gromit-test".into() };
         let days = |n: i64| (0..n).map(|i| (format!("2026-{:02}-{:02}", 1 + i / 28, 1 + i % 28), 60 + i)).collect::<Vec<_>>();
         let book = |name: &str, n: i64| BookInsight {
@@ -372,8 +396,8 @@ mod tests {
             dow: [0; 7], tod: [1, 2, 3, 4], daily: days(45),
         };
         // The first time: everything.
-        let last = put_insights(&account, &books, &global, "").unwrap();
-        assert_eq!(last.as_deref(), Some(days(45)[44].0.as_str()));
+        let sent = put_insights(&account, &books, &global, "").unwrap();
+        assert_eq!(sent, Insights::Sent(Some(days(45)[44].0.clone())));
         let requests = std::mem::take(&mut *seen.lock().unwrap());
         let paths: Vec<&str> = requests.iter().map(|(p, _)| p.as_str()).collect();
         // Book a: 3 items (20 + 20 + 5 days), b: 1, c: 1 with no days = 5 items, one request.
@@ -386,11 +410,28 @@ mod tests {
         assert!(globals.iter().all(|g| g["sessions"] == 0 && g["streak"] == 45));
         // Later: only the last day sent onwards, and no book list again.
         let marker = days(45)[42].0.clone();
-        put_insights(&account, &books, &global, &marker).unwrap();
+        assert_eq!(put_insights(&account, &books, &global, &marker).unwrap(), Insights::Sent(Some(days(45)[44].0.clone())));
         let requests = std::mem::take(&mut *seen.lock().unwrap());
         assert_eq!(requests.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["/api/v1/stats/books", "/api/v1/stats/global"]);
         assert_eq!(requests[0].1["items"].as_array().unwrap().iter().map(|i| i["daily"].as_array().unwrap().len()).collect::<Vec<_>>(), [3, 0, 0]);
         assert_eq!(requests[1].1["daily"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_plain_kosync_server_keeps_no_insights() {
+        let (server, seen) = fake_server(true);
+        let account = Account { server, user: "u".into(), key: md5_hex("p"), device_id: "gromit-test".into() };
+        let book = BookInsight {
+            document: md5_hex("a.epub"), file_name: "a.epub".into(), language: "ja".into(), sessions: 1, seconds: 60,
+            completed: false, start_date: 0, finished_date: 0, dow: [0; 7], daily: vec![("2026-11-07".into(), 60)],
+        };
+        let global = GlobalInsight {
+            seconds: 60, completed: 0, anchor_day: 9_800, history: vec![true], longest_streak: 1,
+            dow: [0; 7], tod: [0; 4], daily: vec![("2026-11-07".into(), 60)],
+        };
+        // Not an error, and it stops at the first 404.
+        assert_eq!(put_insights(&account, &[book], &global, "").unwrap(), Insights::NotKept);
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     #[test]

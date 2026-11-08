@@ -10,7 +10,7 @@
 
 use crate::anilist::{self, Media};
 use crate::catalog::{self, normalize, without_edition, Catalog, Entry};
-use crate::jiten::{self, AnchorDeck, Deck, ListEntry, Suggestion};
+use crate::jiten_manga::{self, AnchorDeck, Deck, ListEntry, Suggestion};
 use crate::jiten_anki::{self, Sent};
 use crate::moe;
 use crate::recs::{self, Anchor, Example, Model, Source, Space};
@@ -219,7 +219,7 @@ fn manga_anchor_deck(d: &Deck, title: &str, similar: Option<Vec<(i64, f64)>>) ->
     AnchorDeck {
         id: d.id,
         title: title.to_string(),
-        media_type: jiten::MANGA,
+        media_type: jiten_manga::MANGA,
         difficulty: d.difficulty,
         coverage: d.coverage,
         genres: d.genres.clone(),
@@ -521,11 +521,11 @@ fn send_anki(dir: &Path, caches: &Mutex<Caches>, job: &Mutex<Job>, key: &str, re
     if changed {
         // jiten counts coverage in the background; the decks are fetched again once it has.
         step(job, "coverage", 0);
-        jiten::refresh_coverage(key)?;
+        jiten_manga::refresh_coverage(key)?;
         let start = std::time::Instant::now();
         while start.elapsed() < COVERAGE_WAIT {
             std::thread::sleep(Duration::from_secs(5));
-            if let (Some(at), false) = jiten::coverage_state(key)? {
+            if let (Some(at), false) = jiten_manga::coverage_state(key)? {
                 if at >= now - 5_000 {
                     // jiten says it's done a little before it has written it all.
                     std::thread::sleep(Duration::from_secs(10));
@@ -548,14 +548,14 @@ fn refresh(dir: &Path, caches: &Mutex<Caches>, job: &Mutex<Job>, key: &str, forc
     let decks_at = lock(caches)?.decks.as_ref().map(|d| d.0).unwrap_or(0);
     let mut stale = force || now - decks_at > DECKS_STALE;
     if !stale && !key.is_empty() {
-        match jiten::coverage_state(key) {
+        match jiten_manga::coverage_state(key) {
             Ok((Some(at), _)) => stale = at > decks_at,
             Ok(_) => {}
             Err(e) => note(job, e),
         }
     }
     if stale {
-        let mut decks = jiten::manga_decks(key, |d, t| progress(job, d, t))?;
+        let mut decks = jiten_manga::manga_decks(key, |d, t| progress(job, d, t))?;
         let mut c = lock(caches)?;
         // Decks jiten hadn't counted yet keep the coverage they had.
         if let (false, Some((_, old))) = (key.is_empty(), c.decks.as_ref()) {
@@ -599,7 +599,7 @@ fn refresh(dir: &Path, caches: &Mutex<Caches>, job: &Mutex<Job>, key: &str, forc
     step(job, "anchors", 0);
     let list_at = lock(caches)?.anchors.list_at;
     if !key.is_empty() && (force || now - list_at > LIST_STALE) {
-        match jiten::media_list(key) {
+        match jiten_manga::media_list(key) {
             Ok(list) => {
                 let mut c = lock(caches)?;
                 c.anchors.list = list;
@@ -619,7 +619,7 @@ fn refresh(dir: &Path, caches: &Mutex<Caches>, job: &Mutex<Job>, key: &str, forc
     };
     progress(job, 0, unresolved.len());
     for (i, t) in unresolved.iter().enumerate() {
-        match jiten::search(key, &t.title) {
+        match jiten_manga::search(key, &t.title) {
             Ok(found) => {
                 let deck = choose(&t.title, &found);
                 lock(caches)?.anchors.resolved.insert(t.title.clone(), Resolved { deck, at: now });
@@ -642,7 +642,7 @@ fn refresh(dir: &Path, caches: &Mutex<Caches>, job: &Mutex<Job>, key: &str, forc
         ids
     };
     for id in wanted {
-        match jiten::anchor_deck(key, id) {
+        match jiten_manga::anchor_deck(key, id) {
             Ok(d) => {
                 lock(caches)?.anchors.decks.insert(id, d);
             }
@@ -671,7 +671,7 @@ fn refresh(dir: &Path, caches: &Mutex<Caches>, job: &Mutex<Job>, key: &str, forc
         top
     };
     for id in lacking {
-        match jiten::similar_manga(key, id) {
+        match jiten_manga::similar_manga(key, id) {
             Ok(similar) => {
                 if let Some(d) = lock(caches)?.anchors.decks.get_mut(&id) {
                     d.similar = Some(similar);

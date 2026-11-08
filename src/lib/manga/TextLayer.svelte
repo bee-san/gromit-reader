@@ -75,6 +75,7 @@
   {#each regions as r (r.id)}
     <div
       class="region"
+      class:v={r.vertical}
       role="button"
       tabindex="0"
       aria-pressed={selected === r.id}

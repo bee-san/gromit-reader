@@ -1,512 +1,704 @@
-//! jiten.moe (https://jiten.moe): difficulty, learner popularity and tags for
-//! the mokuro catalog's manga, and, with the reader's API key, how much of
-//! each one they know, their jiten list, and titles like the ones they read.
+//! Suggestions for what to read next, from jiten.moe (https://jiten.moe): a
+//! site that rates Japanese media for learners, with a free public API.
 //!
-//! jiten's API terms welcome personal tools and ask that nobody bulk-download
-//! decks' vocabularies (https://jiten.moe/guides/api-and-scraping). Gromit
-//! reads deck details for one kind of media, a page of 50 a second, and lets
-//! jiten work out coverage on its side; it never downloads a vocabulary list.
+//! Gromit finds the reader's Japanese books there by title, asks for the
+//! novels whose vocabulary is closest to each, and ranks those by how near
+//! their difficulty is to what the reader gets through comfortably, which it
+//! knows from the reading log. Only book titles go to jiten.moe.
+//!
+//! Its terms allow personal tools that use the public API gently
+//! (https://jiten.moe/guides/api-and-scraping), so requests are spaced out,
+//! and matches, similar titles and covers are all kept on disk.
 
+use crate::moe;
 use anyhow::{anyhow, Context, Result};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 pub const API: &str = "https://api.jiten.moe";
-const USER_AGENT: &str = concat!("GromitReader/", env!("CARGO_PKG_VERSION"), " (personal manga reader)");
+pub const SITE: &str = "https://jiten.moe";
+const CDN: &str = "https://cdn.jiten.moe";
+const USER_AGENT: &str = concat!("GromitReader/", env!("CARGO_PKG_VERSION"), " (personal book reader)");
 
-/// jiten's media types (its MediaType enum).
-pub const MANGA: i64 = 9;
-
-/// Pages of the deck list are fetched this far apart.
-const PAGE_GAP: Duration = Duration::from_secs(1);
+/// jiten.moe's media type for novels, light novels among them.
+pub const NOVEL: i64 = 4;
+/// Requests are at least this far apart: well inside jiten.moe's 120 a minute.
+const SPACING: Duration = Duration::from_millis(400);
+/// Similar titles are asked for again after a week.
+const SIMILAR_MAX_AGE_MS: i64 = 7 * 86_400_000;
+/// A book that wasn't found is looked for again after a month (jiten.moe keeps adding titles).
+const RETRY_MISSING_MS: i64 = 30 * 86_400_000;
+/// Covers are kept this long before being fetched again.
+const COVER_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// How many similar novels to ask for about each book.
+const SIMILAR_PER_BOOK: usize = 20;
 
 fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
-    AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(60)))
-            .http_status_as_error(false)
-            .build()
-            .into()
-    })
+    AGENT.get_or_init(|| ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().into())
 }
 
-/// Gromit's name, and the reader's key when there is one (sent only to jiten).
-fn headers<B>(r: ureq::RequestBuilder<B>, key: &str) -> ureq::RequestBuilder<B> {
-    let r = r.header("User-Agent", USER_AGENT).header("Accept", "application/json");
-    if key.is_empty() { r } else { r.header("X-Api-Key", key) }
-}
-
-/// One request, waiting and trying again (three times at most) when jiten says
-/// it's busy. An empty answer is `Null`.
-fn request(method: &str, path: &str, key: &str, body: Option<&Value>) -> Result<Value> {
-    let url = format!("{API}{path}");
-    for attempt in 0..4 {
-        let sent = match (method, body) {
-            ("POST", Some(body)) => headers(agent().post(&url), key).send_json(body),
-            ("POST", None) => headers(agent().post(&url), key).send_empty(),
-            _ => headers(agent().get(&url), key).call(),
-        };
-        let mut response = sent.map_err(|e| anyhow!("couldn't reach jiten.moe: {e}"))?;
-        let status = response.status().as_u16();
-        match status {
-            200..=299 => {
-                let text = response
-                    .body_mut()
-                    .with_config()
-                    .limit(32 * 1024 * 1024)
-                    .read_to_string()
-                    .context("jiten.moe's answer was cut short")?;
-                if text.trim().is_empty() {
-                    return Ok(Value::Null);
-                }
-                return serde_json::from_str(&text).context("jiten.moe sent something unexpected");
-            }
-            401 | 403 => return Err(anyhow!("jiten.moe didn't accept the API key. Check it in Settings → jiten.")),
-            429 | 503 if attempt < 3 => {
-                let wait = response
-                    .headers()
-                    .get("retry-after")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|s| s.trim().parse::<u64>().ok())
-                    .unwrap_or(5 * (attempt + 1))
-                    .min(120);
-                std::thread::sleep(Duration::from_secs(wait));
-            }
-            _ => return Err(anyhow!("jiten.moe answered {status} for {path}")),
+/// Waits until the last request to jiten.moe is SPACING old.
+fn wait_turn() {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(at) = *last {
+        if let Some(rest) = SPACING.checked_sub(at.elapsed()) {
+            std::thread::sleep(rest);
         }
     }
-    Err(anyhow!("jiten.moe stayed busy; try again later"))
+    *last = Some(Instant::now());
 }
 
-fn get(path: &str, key: &str) -> Result<Value> {
-    request("GET", path, key, None)
-}
-
-/// Posts JSON to jiten with the reader's key.
-pub fn post(path: &str, key: &str, body: &Value) -> Result<Value> {
-    request("POST", path, key, Some(body))
+fn get_json(path: &str) -> Result<Value> {
+    wait_turn();
+    agent()
+        .get(&format!("{API}{path}"))
+        .header("User-Agent", USER_AGENT)
+        .call()
+        .map_err(|e| anyhow!("couldn't reach jiten.moe: {e}"))?
+        .body_mut()
+        .with_config()
+        .limit(16 * 1024 * 1024)
+        .read_json()
+        .context("jiten.moe sent something unexpected")
 }
 
 fn query(s: &str) -> String {
     utf8_percent_encode(s, NON_ALPHANUMERIC).to_string()
 }
 
-/// What Gromit keeps of a jiten manga deck.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+/// A title on jiten.moe (a "deck"), with what suggestions need of it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Deck {
-    pub id: i64,
-    /// Its Japanese, romaji and English titles, then its aliases.
-    pub titles: Vec<String>,
-    /// jiten's difficulty on its 0–5 scale, learners' votes included.
-    pub difficulty: Option<f64>,
-    /// The share of the deck's words the reader knows, in percent (only with a key).
-    pub coverage: Option<f64>,
-    /// The share of its distinct words they know, in percent.
-    pub unique_coverage: Option<f64>,
-    pub words: i64,
-    pub unique_words: i64,
-    pub chars: i64,
-    /// Volumes jiten has (its subdecks).
-    pub volumes: i64,
-    /// The deck's place in jiten's popularity order among manga, 1 first.
-    pub learner_rank: i64,
-    /// How many learners have it on a list.
-    pub in_lists: i64,
-    pub anilist_id: Option<i64>,
-    /// jiten's genre numbers (its Genre enum).
-    pub genres: Vec<i64>,
-    /// Tags and how strongly each applies, 0–100.
-    pub tags: Vec<(String, i64)>,
+    pub deck_id: i64,
+    #[serde(default, deserialize_with = "or_default")]
+    pub original_title: String,
+    #[serde(default)]
+    pub romaji_title: Option<String>,
+    #[serde(default)]
+    pub english_title: Option<String>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub media_type: i64,
+    /// A volume's series, when the deck is one volume of it.
+    #[serde(default)]
+    pub parent_deck_id: Option<i64>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub character_count: i64,
+    /// From 0 (picture books) to 5 (Meiji literature); most novels are 2 to 3.5.
+    #[serde(default)]
+    pub difficulty_raw: Option<f64>,
 }
 
-fn int(v: &Value, key: &str) -> i64 {
-    v.get(key).and_then(Value::as_i64).unwrap_or(0)
-}
-
-fn float(v: &Value, key: &str) -> Option<f64> {
-    v.get(key).and_then(Value::as_f64)
-}
-
-/// The AniList ID in a deck's links, if it has one.
-pub fn anilist_id(links: Option<&Value>) -> Option<i64> {
-    links?.as_array()?.iter().find_map(|l| {
-        // jiten's LinkType 4 is AniList.
-        if l.get("linkType").and_then(Value::as_i64) != Some(4) {
-            return None;
-        }
-        let url = l.get("url")?.as_str()?;
-        let id = url.trim_end_matches('/').rsplit('/').next()?;
-        id.parse().ok()
-    })
-}
-
-fn tags_of(v: &Value) -> Vec<(String, i64)> {
-    v.get("tags")
-        .and_then(Value::as_array)
-        .map(|tags| {
-            tags.iter()
-                .filter_map(|t| Some((t.get("name")?.as_str()?.to_string(), t.get("percentage").and_then(Value::as_i64).unwrap_or(50))))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn genres_of(v: &Value) -> Vec<i64> {
-    v.get("genres").and_then(Value::as_array).map(|g| g.iter().filter_map(Value::as_i64).collect()).unwrap_or_default()
+/// A field jiten.moe may send as null, read as its default.
+fn or_default<'de, D, T>(d: D) -> std::result::Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
 impl Deck {
-    /// A deck from jiten's DeckDto; `rank` is its place in the popularity order.
-    pub fn from_api(v: &Value, rank: i64) -> Option<Deck> {
-        let id = v.get("deckId")?.as_i64()?;
-        let mut titles: Vec<String> = Vec::new();
-        for key in ["originalTitle", "romajiTitle", "englishTitle"] {
-            if let Some(t) = v.get(key).and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
-                titles.push(t.to_string());
-            }
-        }
-        if let Some(aliases) = v.get("aliases").and_then(Value::as_array) {
-            titles.extend(aliases.iter().filter_map(Value::as_str).filter(|t| !t.trim().is_empty()).map(str::to_string));
-        }
-        let popularity = v.get("popularityCounts");
-        Some(Deck {
-            id,
-            titles,
-            difficulty: float(v, "difficultyRaw").filter(|d| *d >= 0.0),
-            coverage: float(v, "coverage"),
-            unique_coverage: float(v, "uniqueCoverage"),
-            words: int(v, "wordCount"),
-            unique_words: int(v, "uniqueWordCount"),
-            chars: int(v, "characterCount"),
-            volumes: int(v, "childrenDeckCount"),
-            learner_rank: rank,
-            in_lists: popularity.map(|p| int(p, "inLists")).unwrap_or(0),
-            anilist_id: anilist_id(v.get("links")),
-            genres: genres_of(v),
-            tags: tags_of(v),
-        })
+    pub fn url(&self) -> String {
+        format!("{SITE}/decks/media/{}/detail", self.deck_id)
+    }
+
+    fn titles(&self) -> impl Iterator<Item = &str> {
+        [Some(self.original_title.as_str()), self.romaji_title.as_deref(), self.english_title.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|t| !t.trim().is_empty())
     }
 }
 
-/// One page of the manga decks: how many there are, and the page's 50.
-fn deck_page(key: &str, offset: usize) -> Result<(usize, Vec<Value>)> {
-    let page = get(&format!("/api/media-deck/get-media-decks?mediaType={MANGA}&sortBy=popularity&sortOrder=1&offset={offset}"), key)?;
-    let total = page.get("totalItems").and_then(Value::as_u64).unwrap_or(0) as usize;
-    Ok((total, page.get("data").and_then(Value::as_array).cloned().unwrap_or_default()))
+/// A novel jiten.moe finds close to another, by the words they use (0 to 1).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Similar {
+    pub deck: Deck,
+    pub similarity: f64,
 }
 
-/// Every manga deck, most popular with learners first (50 a request, a second
-/// apart). `progress(done, total)` follows the pages.
-pub fn manga_decks(key: &str, progress: impl Fn(usize, usize)) -> Result<Vec<Deck>> {
-    let mut decks = Vec::new();
-    // Each page's offset, and its decks' place in `decks`.
-    let mut pages: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
-    let mut offset = 0usize;
-    loop {
-        let (total, data) = deck_page(key, offset)?;
-        if data.is_empty() {
-            break;
-        }
-        let first = decks.len();
-        for d in &data {
-            if let Some(deck) = Deck::from_api(d, decks.len() as i64 + 1) {
-                decks.push(deck);
-            }
-        }
-        pages.push((offset, first..decks.len()));
-        offset += data.len();
-        progress(offset.min(total), total);
-        if offset >= total {
-            break;
-        }
-        std::thread::sleep(PAGE_GAP);
+/// Novels whose titles contain `title`.
+pub fn search(title: &str) -> Result<Vec<Deck>> {
+    let mut found = get_json(&format!("/api/media-deck/get-media-decks?mediaType={NOVEL}&titleFilter={}", query(title)))?;
+    let data = found.get_mut("data").map(Value::take).unwrap_or(Value::Array(Vec::new()));
+    serde_json::from_value(data).context("jiten.moe sent something unexpected")
+}
+
+/// The novels whose vocabulary is closest to a deck's.
+pub fn similar(deck_id: i64) -> Result<Vec<Similar>> {
+    let found = get_json(&format!("/api/media-deck/get-similar-decks/{deck_id}?limit={SIMILAR_PER_BOOK}&mediaType={NOVEL}"))?;
+    serde_json::from_value(found).context("jiten.moe sent something unexpected")
+}
+
+// ---- titles ------------------------------------------------------------------
+
+/// Full-width letters, digits and punctuation, and the ideographic space, as their plain forms.
+fn narrow(c: char) -> char {
+    match c {
+        '\u{3000}' => ' ',
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+        _ => c,
     }
-    if decks.is_empty() {
-        return Err(anyhow!("jiten.moe listed no manga"));
-    }
-    if !key.is_empty() && decks.iter().any(counted) {
-        // jiten says it has counted coverage a few seconds before it has written
-        // all of it: pages with decks it hasn't counted yet are asked for again.
-        let again: Vec<usize> = pages.iter().filter(|(_, r)| decks[r.clone()].iter().any(uncounted)).map(|(o, _)| *o).take(8).collect();
-        if !again.is_empty() {
-            std::thread::sleep(RECOUNT_PAUSE);
+}
+
+/// A title without the bracketed labels publishers add: "(電撃文庫)", "【電子特典付き】".
+pub fn clean_title(title: &str) -> String {
+    let narrowed: String = title.chars().map(narrow).collect();
+    let mut out = String::new();
+    let mut depth = 0i32;
+    for c in narrowed.chars() {
+        match c {
+            '(' | '[' | '【' | '〔' => depth += 1,
+            ')' | ']' | '】' | '〕' => depth = (depth - 1).max(0),
+            _ if depth == 0 => out.push(c),
+            _ => {}
         }
-        for offset in again {
-            let Ok((_, data)) = deck_page(key, offset) else { continue };
-            for fresh in data.iter().filter_map(|d| Deck::from_api(d, 0)) {
-                if let Some(d) = decks.iter_mut().find(|d| d.id == fresh.id && uncounted(d)) {
-                    (d.coverage, d.unique_coverage) = (fresh.coverage, fresh.unique_coverage);
+    }
+    // A title that is all brackets (【推しの子】) keeps its words.
+    if out.trim().is_empty() {
+        out = narrowed.chars().filter(|c| !"()[]【】〔〕".contains(*c)).collect();
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A cleaned title without a volume number at its end: "ソードアート・オンライン1",
+/// "薬屋のひとりごと 3", "氷菓 第2巻", "下町ロケット 上". "1Q84" keeps its number.
+pub fn base_title(title: &str) -> String {
+    let mut t: Vec<char> = clean_title(title).chars().collect();
+    let kanji_numeral = |c: &char| "一二三四五六七八九十".contains(*c);
+    if t.last() == Some(&'巻') {
+        t.pop();
+    }
+    let digits = t.iter().rposition(|c| !c.is_ascii_digit()).map_or(0, |i| i + 1);
+    let kanji = t.iter().rposition(|c| !kanji_numeral(c)).map_or(0, |i| i + 1);
+    let spaced = |i: usize| i > 0 && t[i - 1] == ' ';
+    let after = |i: usize, c: char| i > 0 && t[i - 1] == c;
+    // Digits after a word in kana or kanji are a volume ("オンライン1"), but
+    // after a letter they're the title's own ("1Q84"); kanji numerals only
+    // when set apart ("坂の上の雲 一", "第三巻"), as so many titles end in one.
+    let start = if digits < t.len() && digits > 0 && (spaced(digits) || after(digits, '第') || after(digits, '.') || !t[digits - 1].is_ascii()) {
+        Some(digits)
+    } else if kanji < t.len() && kanji > 0 && (spaced(kanji) || after(kanji, '第')) {
+        Some(kanji)
+    } else {
+        None
+    };
+    if let Some(start) = start {
+        t.truncate(start);
+        if t.last() == Some(&'第') {
+            t.pop();
+        }
+        let text: String = t.iter().collect();
+        let trimmed = text.trim_end().trim_end_matches(['.', ' ']);
+        let n = trimmed.len();
+        let vol = n >= 3 && trimmed.is_char_boundary(n - 3) && trimmed[n - 3..].eq_ignore_ascii_case("vol");
+        t = trimmed[..if vol { n - 3 } else { n }].trim_end().chars().collect();
+    } else if t.len() > 2 && matches!(t.last(), Some('上' | '中' | '下')) && spaced(t.len() - 1) {
+        t.pop();
+    }
+    let out: String = t.into_iter().collect::<String>().trim().to_string();
+    if out.is_empty() { clean_title(title) } else { out }
+}
+
+/// A title reduced to its letters, for comparing: no spaces, punctuation or case.
+pub fn title_key(title: &str) -> String {
+    title.chars().map(narrow).filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// A title in plain characters and lower case, with single spaces.
+fn loose(title: &str) -> String {
+    let lower: String = title.chars().map(narrow).flat_map(char::to_lowercase).collect();
+    lower.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `title` is `head` with more after a break: "コンビニ人間 新装版" is
+/// "コンビニ人間" and more, but "人間失格" isn't "人間" and more.
+fn starts_with_words(title: &str, head: &str) -> bool {
+    title.strip_prefix(head).is_some_and(|rest| rest.chars().next().is_some_and(|c| !c.is_alphanumeric()))
+}
+
+/// What to search jiten.moe for, most exact first.
+pub fn queries(title: &str) -> Vec<String> {
+    let clean = clean_title(title);
+    let base = base_title(title);
+    // The part before a subtitle: "ダンジョン飯 ワールドガイド" → "ダンジョン飯".
+    let head = base.split([' ', ':', '～', '〜', '―']).next().unwrap_or("").trim().to_string();
+    let mut out: Vec<String> = Vec::new();
+    for q in [clean, base, head] {
+        if q.chars().count() >= 2 && !out.contains(&q) {
+            out.push(q);
+        }
+    }
+    out
+}
+
+/// The deck among search results that is this book: the same title, or the
+/// book's title with something added (an edition, a subtitle), or the start
+/// of a longer one. Novels only; a series beats one of its volumes.
+pub fn best_match(book_title: &str, decks: &[Deck]) -> Option<Deck> {
+    let full = loose(&clean_title(book_title));
+    let base = loose(&base_title(book_title));
+    let (full_key, base_key) = (title_key(&full), title_key(&base));
+    let mut best: Option<((u8, bool), &Deck)> = None;
+    for deck in decks.iter().filter(|d| d.media_type == NOVEL) {
+        let closeness = deck
+            .titles()
+            .map(loose)
+            .filter(|t| title_key(t).chars().count() >= 2)
+            .filter_map(|t| {
+                let key = title_key(&t);
+                if key == full_key || key == base_key {
+                    Some(3)
+                } else if starts_with_words(&full, &t) || starts_with_words(&base, &t) {
+                    Some(2)
+                } else if base_key.chars().count() >= 2 && starts_with_words(&t, &base) {
+                    Some(1)
+                } else {
+                    None
                 }
+            })
+            .max();
+        let Some(closeness) = closeness else { continue };
+        let rank = (closeness, deck.parent_deck_id.is_none());
+        if best.as_ref().is_none_or(|(r, _)| rank > *r) {
+            best = Some((rank, deck));
+        }
+    }
+    best.map(|(_, d)| d.clone())
+}
+
+/// Finds a book on jiten.moe by its title, trying shorter forms of it.
+pub fn find(book_title: &str) -> Result<Option<Deck>> {
+    for q in queries(book_title) {
+        if let Some(deck) = best_match(book_title, &search(&q)?) {
+            return Ok(Some(deck));
+        }
+    }
+    Ok(None)
+}
+
+// ---- what's kept on disk -----------------------------------------------------
+
+/// A library book's match on jiten.moe (or that it has none), keyed by book ID in matches.json.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Match {
+    /// The book's title when it was looked up: a new title is looked up again.
+    pub title: String,
+    pub deck: Option<Deck>,
+    pub checked_at: i64,
+}
+
+impl Match {
+    /// Whether to look the book up (again).
+    pub fn stale(&self, title: &str, now: i64) -> bool {
+        self.title != title || (self.deck.is_none() && now - self.checked_at > RETRY_MISSING_MS)
+    }
+}
+
+fn matches_file(dir: &Path) -> PathBuf {
+    dir.join("matches.json")
+}
+
+pub fn load_matches(dir: &Path) -> HashMap<String, Match> {
+    std::fs::read(matches_file(dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+pub fn save_matches(dir: &Path, matches: &HashMap<String, Match>) -> Result<()> {
+    let file = matches_file(dir);
+    std::fs::create_dir_all(dir)?;
+    let part = file.with_extension("json.part");
+    std::fs::write(&part, serde_json::to_vec(matches)?)?;
+    std::fs::rename(&part, &file)?;
+    Ok(())
+}
+
+fn similar_file(dir: &Path, deck_id: i64) -> PathBuf {
+    dir.join("similar").join(format!("{deck_id}.json"))
+}
+
+/// A deck's similar novels as last fetched, however old, and when that was.
+pub fn similar_kept(dir: &Path, deck_id: i64) -> Option<(i64, Vec<Similar>)> {
+    let (at, list) = moe::read_cached(&similar_file(dir, deck_id))?;
+    Some((at, serde_json::from_value(list).ok()?))
+}
+
+/// A deck's similar novels: kept a week, and an old list beats none when jiten.moe can't be reached.
+pub fn similar_cached(dir: &Path, deck_id: i64, now: i64) -> Result<Vec<Similar>> {
+    let file = similar_file(dir, deck_id);
+    let kept = similar_kept(dir, deck_id);
+    if let Some((at, list)) = &kept {
+        if now - at < SIMILAR_MAX_AGE_MS {
+            return Ok(list.clone());
+        }
+    }
+    match similar(deck_id) {
+        Ok(list) => {
+            if let Err(e) = moe::write_cached(&file, now, &serde_json::to_value(&list)?) {
+                eprintln!("keeping jiten.moe's similar titles: {e:#}");
             }
-            std::thread::sleep(PAGE_GAP);
+            Ok(list)
         }
-        forget_uncounted(&mut decks);
-    }
-    Ok(decks)
-}
-
-/// How long to wait before asking again for decks jiten hadn't counted yet.
-const RECOUNT_PAUSE: Duration = Duration::from_secs(15);
-
-/// A deck with some of its words known.
-fn counted(d: &Deck) -> bool {
-    d.coverage.is_some_and(|c| c > 0.0)
-}
-
-/// A deck with words and none of them known, for a reader who knows words
-/// elsewhere: one jiten hasn't counted yet.
-fn uncounted(d: &Deck) -> bool {
-    d.coverage == Some(0.0) && d.words > 0
-}
-
-/// Decks still uncounted have no coverage (rather than 0%), when the reader
-/// knows words in others.
-fn forget_uncounted(decks: &mut [Deck]) {
-    if decks.iter().any(counted) {
-        for d in decks.iter_mut().filter(|d| uncounted(d)) {
-            (d.coverage, d.unique_coverage) = (None, None);
-        }
+        Err(e) => kept.map(|(_, list)| list).ok_or(e),
     }
 }
 
-/// A deck from a title search.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+/// A deck's cover, from the cache in `dir` or else from jiten.moe's CDN, with its type.
+pub fn cover(dir: &Path, deck_id: i64) -> Result<(Vec<u8>, &'static str)> {
+    let file = dir.join("covers").join(format!("{deck_id}.img"));
+    let kept = std::fs::read(&file).ok();
+    let age = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok());
+    if let Some(bytes) = &kept {
+        if age.is_some_and(|a| a < COVER_MAX_AGE) {
+            return Ok((bytes.clone(), moe::image_type(bytes)));
+        }
+    }
+    let fetched = agent()
+        .get(&format!("{CDN}/{deck_id}/cover.jpg"))
+        .header("User-Agent", USER_AGENT)
+        .call()
+        .map_err(|e| anyhow!("couldn't get the cover: {e}"))
+        .and_then(|mut r| r.body_mut().with_config().limit(8 * 1024 * 1024).read_to_vec().map_err(|e| anyhow!("couldn't get the cover: {e}")));
+    match fetched {
+        Ok(bytes) => {
+            std::fs::create_dir_all(file.parent().expect("a file in a folder"))?;
+            let part = file.with_extension("part");
+            if std::fs::write(&part, &bytes).is_ok() {
+                let _ = std::fs::rename(&part, &file);
+            }
+            let kind = moe::image_type(&bytes);
+            Ok((bytes, kind))
+        }
+        Err(e) => kept.map(|b| (b.clone(), moe::image_type(&b))).ok_or(e),
+    }
+}
+
+// ---- ranking -----------------------------------------------------------------
+
+/// A library book suggestions start from, with its match on jiten.moe.
+#[derive(Clone, Debug)]
+pub struct Seed {
+    pub book_id: String,
+    /// As in the library.
+    pub title: String,
+    pub deck: Deck,
+    pub finished: bool,
+    pub progress: f64,
+    /// This book's reading speed, when enough of it is logged.
+    pub chars_per_hour: Option<f64>,
+    /// How much this book counts: more for finished and recent books.
+    pub weight: f64,
+}
+
+impl Seed {
+    /// Read far enough to say something about the reader's level.
+    pub fn read(&self) -> bool {
+        self.finished || self.progress >= 0.25
+    }
+}
+
+fn median(values: &mut [f64]) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(f64::total_cmp);
+    let mid = values.len() / 2;
+    Some(if values.len() % 2 == 0 { (values[mid - 1] + values[mid]) / 2.0 } else { values[mid] })
+}
+
+/// The difficulty the reader gets through comfortably: the hardest book they
+/// finished or got well into without slowing down (at 85% or more of their
+/// usual speed). With nothing read that far, the middle of what they chose.
+pub fn comfortable_level(seeds: &[Seed]) -> Option<f64> {
+    let rated: Vec<&Seed> = seeds.iter().filter(|s| s.deck.difficulty_raw.is_some()).collect();
+    let read: Vec<&Seed> = rated.iter().copied().filter(|s| s.read()).collect();
+    if read.is_empty() {
+        let mut all: Vec<f64> = rated.iter().filter_map(|s| s.deck.difficulty_raw).collect();
+        return median(&mut all);
+    }
+    let mut speeds: Vec<f64> = read.iter().filter_map(|s| s.chars_per_hour).collect();
+    let usual = median(&mut speeds);
+    let easy = |s: &Seed| match (s.chars_per_hour, usual) {
+        (Some(speed), Some(usual)) => speed >= 0.85 * usual,
+        _ => true,
+    };
+    read.iter().filter(|s| easy(s)).filter_map(|s| s.deck.difficulty_raw).max_by(f64::total_cmp)
+}
+
+/// How well a difficulty suits a reader at `level`, from 0 to 1: best a
+/// little above it, falling off faster for harder books than for easier.
+pub fn fit(difficulty: Option<f64>, level: Option<f64>) -> f64 {
+    let (Some(d), Some(level)) = (difficulty, level) else { return 0.6 };
+    let target = level + 0.15;
+    let width = if d > target { 0.45 } else { 0.8 };
+    (-((d - target) / width).powi(2)).exp()
+}
+
+/// A suggestion, with the seeds that explain it (indices into the seeds).
+#[derive(Clone, Debug)]
+pub struct Ranked {
+    pub deck: Deck,
+    pub score: f64,
+    /// The book it's most like.
+    pub because: usize,
+    /// The book read whose difficulty is nearest, to compare it with.
+    pub reference: Option<usize>,
+}
+
+/// Ranks the novels similar to the seeds (`similar[i]` is seed i's list):
+/// by how similar they are to how many books, weighted by the books, and by
+/// how well their difficulty fits. `skip` leaves out books already owned or
+/// hidden; a series appears once.
+pub fn rank(seeds: &[Seed], similar: &[Vec<Similar>], level: Option<f64>, skip: impl Fn(&Deck) -> bool, limit: usize) -> Vec<Ranked> {
+    let mut found: HashMap<i64, (Deck, f64, usize, f64)> = HashMap::new();
+    for (i, list) in similar.iter().enumerate() {
+        let Some(seed) = seeds.get(i) else { continue };
+        for s in list {
+            if s.deck.deck_id == seed.deck.deck_id || skip(&s.deck) {
+                continue;
+            }
+            let key = s.deck.parent_deck_id.unwrap_or(s.deck.deck_id);
+            let part = s.similarity.max(0.0) * seed.weight;
+            let entry = found.entry(key).or_insert_with(|| (s.deck.clone(), 0.0, i, 0.0));
+            entry.1 += part;
+            if part > entry.3 {
+                (entry.2, entry.3) = (i, part);
+            }
+        }
+    }
+    let read: Vec<(usize, f64)> =
+        seeds.iter().enumerate().filter(|(_, s)| s.read()).filter_map(|(i, s)| Some((i, s.deck.difficulty_raw?))).collect();
+    let mut ranked: Vec<Ranked> = found
+        .into_values()
+        .map(|(deck, sum, because, _)| {
+            let reference = deck.difficulty_raw.and_then(|d| {
+                read.iter().min_by(|a, b| (a.1 - d).abs().total_cmp(&(b.1 - d).abs())).map(|(i, _)| *i)
+            });
+            let score = sum * fit(deck.difficulty_raw, level);
+            Ranked { deck, score, because, reference }
+        })
+        .filter(|r| r.score > 0.0)
+        .collect();
+    ranked.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.deck.deck_id.cmp(&b.deck.deck_id)));
+    // A sequel or spin-off that isn't filed under its series ("Hello,Hello and
+    // Hello~piece of mind~") goes with it: the better-ranked one stands for both.
+    let mut kept: Vec<Ranked> = Vec::new();
+    for r in ranked {
+        let title = loose(&base_title(&r.deck.original_title));
+        let same = |other: &Ranked| {
+            let o = loose(&base_title(&other.deck.original_title));
+            let long_enough = |t: &str| title_key(t).chars().count() >= 4;
+            title_key(&o) == title_key(&title)
+                || (long_enough(&o) && continues(&title, &o))
+                || (long_enough(&title) && continues(&o, &title))
+        };
+        if !kept.iter().any(same) {
+            kept.push(r);
+        }
+        if kept.len() == limit {
+            break;
+        }
+    }
+    kept
+}
+
+/// Whether `title` is `head` with more after it, past a break or not: a
+/// sequel's title often runs straight on ("…Hello~piece of mind~").
+fn continues(title: &str, head: &str) -> bool {
+    title.strip_prefix(head).is_some_and(|rest| starts_with_words(title, head) || rest.starts_with(|c: char| !c.is_ascii_alphanumeric()))
+}
+
+// ---- what the library shows ----------------------------------------------------
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BookRef {
+    pub book_id: String,
+    pub title: String,
+    pub difficulty: Option<f64>,
+}
+
+#[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Suggestion {
-    pub id: i64,
-    pub media_type: i64,
-    pub titles: Vec<String>,
-}
-
-pub fn search(key: &str, title: &str) -> Result<Vec<Suggestion>> {
-    let found = get(&format!("/api/media-deck/search-suggestions?query={}&limit=6", query(title)), key)?;
-    Ok(found
-        .get("suggestions")
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|s| {
-                    Some(Suggestion {
-                        id: s.get("deckId")?.as_i64()?,
-                        media_type: int(s, "mediaType"),
-                        titles: ["originalTitle", "romajiTitle", "englishTitle"]
-                            .iter()
-                            .filter_map(|k| s.get(*k).and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string))
-                            .collect(),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default())
-}
-
-/// Any deck (a visual novel, game, anime or manga) as a taste anchor: what it's
-/// like, how hard it is and how much of it the reader knows.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct AnchorDeck {
-    pub id: i64,
+    pub deck_id: i64,
     pub title: String,
-    pub media_type: i64,
+    pub romaji: Option<String>,
     pub difficulty: Option<f64>,
-    pub coverage: Option<f64>,
-    pub genres: Vec<i64>,
-    pub tags: Vec<(String, i64)>,
-    /// Manga jiten finds most like it: (deck, similarity 0–1).
-    #[serde(default)]
-    pub similar: Option<Vec<(i64, f64)>>,
+    /// Characters, for how long it would take at the reader's pace.
+    pub chars: i64,
+    /// Its page on jiten.moe: description, links to shops, word lists.
+    pub url: String,
+    pub because: BookRef,
+    pub reference: Option<BookRef>,
 }
 
-pub fn anchor_deck(key: &str, id: i64) -> Result<AnchorDeck> {
-    let detail = get(&format!("/api/media-deck/{id}/detail?pageSize=1"), key)?;
-    let main = detail
-        .get("data")
-        .and_then(|d| d.get("mainDeck"))
-        .ok_or_else(|| anyhow!("jiten.moe has no deck {id}"))?;
-    Ok(AnchorDeck {
-        id,
-        title: main.get("originalTitle").and_then(Value::as_str).unwrap_or("").to_string(),
-        media_type: int(main, "mediaType"),
-        difficulty: float(main, "difficultyRaw").filter(|d| *d >= 0.0),
-        coverage: float(main, "coverage"),
-        genres: genres_of(main),
-        tags: tags_of(main),
-        similar: None,
-    })
-}
-
-/// Manga jiten finds most like a deck (from its descriptions), most alike first.
-pub fn similar_manga(key: &str, id: i64) -> Result<Vec<(i64, f64)>> {
-    let found = get(&format!("/api/media-deck/get-similar-decks/{id}?limit=25&mediaType={MANGA}"), key)?;
-    Ok(found
-        .as_array()
-        .map(|list| {
-            list.iter()
-                .filter_map(|s| Some((s.get("deck")?.get("deckId")?.as_i64()?, s.get("similarity")?.as_f64()?)))
-                .collect()
-        })
-        .unwrap_or_default())
-}
-
-/// A title on the reader's jiten list.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct ListEntry {
-    pub id: i64,
-    pub title: String,
-    pub media_type: i64,
-    /// jiten's DeckStatus: 1 planning, 2 ongoing, 3 completed, 4 dropped, 5 paused.
-    pub status: i64,
-    pub favourite: bool,
+pub struct Suggestions {
+    pub enabled: bool,
+    /// The difficulty the reader is comfortable at, on jiten.moe's scale.
+    pub level: Option<f64>,
+    /// The reader's speed in Japanese books, when enough is logged.
+    pub chars_per_hour: Option<f64>,
+    /// The books the suggestions come from.
+    pub based_on: Vec<BookRef>,
+    pub suggestions: Vec<Suggestion>,
+    /// Why jiten.moe couldn't be asked (suggestions may still come from what's kept).
+    pub error: Option<String>,
 }
 
-pub fn media_list(key: &str) -> Result<Vec<ListEntry>> {
-    let list = get("/api/user/media-list", key)?;
-    Ok(list
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|e| {
-                    Some(ListEntry {
-                        id: e.get("deckId")?.as_i64()?,
-                        title: e.get("originalTitle").and_then(Value::as_str).unwrap_or("").to_string(),
-                        media_type: int(e, "mediaType"),
-                        status: int(e, "status"),
-                        favourite: e.get("isFavourite").and_then(Value::as_bool).unwrap_or(false),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default())
+pub fn book_ref(seed: &Seed) -> BookRef {
+    BookRef { book_id: seed.book_id.clone(), title: seed.title.clone(), difficulty: seed.deck.difficulty_raw }
 }
 
-/// What jiten knows of the reader: their known words and when it last worked
-/// out their coverage.
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct Account {
-    pub young: i64,
-    pub mature: i64,
-    pub mastered: i64,
-    pub coverage_refreshed_at: Option<String>,
-    pub coverage_dirty: bool,
-}
-
-pub fn account(key: &str) -> Result<Account> {
-    let amount = get("/api/user/vocabulary/known-ids/amount", key)?;
-    let meta = get("/api/user/metadata", key)?;
-    Ok(Account {
-        young: int(&amount, "young"),
-        mature: int(&amount, "mature"),
-        mastered: int(&amount, "mastered"),
-        coverage_refreshed_at: meta.get("coverageRefreshedAt").and_then(Value::as_str).map(str::to_string),
-        coverage_dirty: meta.get("coverageDirty").and_then(Value::as_bool).unwrap_or(false),
-    })
-}
-
-/// Asks jiten to work out the reader's coverage again, from the words it has for them.
-pub fn refresh_coverage(key: &str) -> Result<()> {
-    request("POST", "/api/user/coverage/refresh", key, None).map(|_| ())
-}
-
-/// When jiten last worked out the reader's coverage (Unix ms), and whether it
-/// has words since that it hasn't counted yet.
-pub fn coverage_state(key: &str) -> Result<(Option<i64>, bool)> {
-    let meta = get("/api/user/metadata", key)?;
-    let at = meta.get("coverageRefreshedAt").and_then(Value::as_str).and_then(ms_of_iso);
-    Ok((at, meta.get("coverageDirty").and_then(Value::as_bool).unwrap_or(false)))
-}
-
-/// Unix ms of an ISO 8601 time such as jiten sends ("2026-11-07T14:03:22.12Z"),
-/// taken as UTC when it names no zone.
-pub fn ms_of_iso(s: &str) -> Option<i64> {
-    let days = crate::backend::days_of_date(s.get(..10)?)?;
-    let time = s.get(11..)?;
-    let num = |r: std::ops::Range<usize>| time.get(r).and_then(|t| t.parse::<i64>().ok());
-    let (h, m, sec) = (num(0..2)?, num(3..5)?, num(6..8)?);
-    let rest = &time[8..];
-    let frac: String = rest.strip_prefix('.').unwrap_or("").chars().take_while(char::is_ascii_digit).collect();
-    let ms = format!("{frac:0<3}").get(..3).and_then(|f| f.parse::<i64>().ok()).unwrap_or(0);
-    // An offset such as +09:00 after the time.
-    let zone = rest.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
-    let offset = match zone.as_bytes().first() {
-        Some(b'+') | Some(b'-') => {
-            let sign = if zone.starts_with('-') { -1 } else { 1 };
-            let oh = zone.get(1..3)?.parse::<i64>().ok()?;
-            let om = zone.get(4..6).and_then(|m| m.parse::<i64>().ok()).unwrap_or(0);
-            sign * (oh * 60 + om) * 60_000
+impl Suggestion {
+    pub fn new(ranked: &Ranked, seeds: &[Seed]) -> Self {
+        let deck = &ranked.deck;
+        Suggestion {
+            deck_id: deck.deck_id,
+            title: deck.original_title.clone(),
+            romaji: deck.romaji_title.clone().filter(|t| !t.trim().is_empty() && *t != deck.original_title),
+            difficulty: deck.difficulty_raw,
+            chars: deck.character_count,
+            url: deck.url(),
+            because: book_ref(&seeds[ranked.because]),
+            reference: ranked.reference.map(|i| book_ref(&seeds[i])),
         }
-        _ => 0,
-    };
-    Some(days * 86_400_000 + ((h * 60 + m) * 60 + sec) * 1000 + ms - offset)
-}
-
-/// ISO 8601 in UTC with milliseconds, as JavaScript's toISOString writes it.
-pub fn iso_of_ms(ms: i64) -> String {
-    let (days, rest) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
-    format!(
-        "{}T{:02}:{:02}:{:02}.{:03}Z",
-        crate::backend::date_of_days(days),
-        rest / 3_600_000,
-        rest / 60_000 % 60,
-        rest / 1000 % 60,
-        rest % 1000
-    )
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use std::collections::HashSet;
 
-    #[test]
-    fn zero_coverage_is_uncounted_for_a_reader_who_knows_words() {
-        let deck = |id: i64, coverage: Option<f64>, words: i64| Deck { id, coverage, unique_coverage: coverage, words, ..Deck::default() };
-        let mut decks = vec![deck(1, Some(0.0), 500), deck(2, Some(81.7), 500), deck(3, Some(0.0), 0), deck(4, None, 500)];
-        forget_uncounted(&mut decks);
-        let coverage: Vec<Option<f64>> = decks.iter().map(|d| d.coverage).collect();
-        assert_eq!(coverage, [None, Some(81.7), Some(0.0), None]);
-        // Someone who knows no words yet really has 0% of everything.
-        let mut new_reader = vec![deck(1, Some(0.0), 500), deck(2, Some(0.0), 300)];
-        forget_uncounted(&mut new_reader);
-        assert_eq!(new_reader[0].coverage, Some(0.0));
+    fn deck(id: i64, title: &str, difficulty: f64) -> Deck {
+        Deck {
+            deck_id: id,
+            original_title: title.into(),
+            romaji_title: None,
+            english_title: None,
+            media_type: NOVEL,
+            parent_deck_id: None,
+            character_count: 100_000,
+            difficulty_raw: Some(difficulty),
+        }
+    }
+
+    fn seed(id: &str, deck: Deck, finished: bool, progress: f64, speed: Option<f64>) -> Seed {
+        Seed { book_id: id.into(), title: deck.original_title.clone(), deck, finished, progress, chars_per_hour: speed, weight: 1.0 }
     }
 
     #[test]
-    fn reads_times() {
-        assert_eq!(ms_of_iso("1970-01-02T00:00:01.5Z"), Some(86_401_500));
-        assert_eq!(ms_of_iso("2026-11-07T14:03:22.123456Z"), Some(1_794_060_202_123));
-        assert_eq!(ms_of_iso("2026-11-07T23:03:22+09:00"), ms_of_iso("2026-11-07T14:03:22Z"));
-        assert_eq!(ms_of_iso("2026-11-07T14:03:22"), ms_of_iso("2026-11-07T14:03:22.000Z"));
-        assert_eq!(iso_of_ms(1_794_060_202_123), "2026-11-07T14:03:22.123Z");
-        assert_eq!(ms_of_iso("not a date"), None);
+    fn cleans_titles() {
+        assert_eq!(clean_title("娘じゃなくて私が好きなの!?(2) (電撃文庫)"), "娘じゃなくて私が好きなの!?");
+        assert_eq!(clean_title("【推しの子】"), "推しの子");
+        assert_eq!(clean_title("コンビニ人間\u{3000}（文春文庫）"), "コンビニ人間");
+        assert_eq!(base_title("ソードアート・オンライン1"), "ソードアート・オンライン");
+        assert_eq!(base_title("薬屋のひとりごと ３"), "薬屋のひとりごと");
+        assert_eq!(base_title("氷菓 第2巻"), "氷菓");
+        assert_eq!(base_title("Spice and Wolf Vol. 4"), "Spice and Wolf");
+        assert_eq!(base_title("下町ロケット 上"), "下町ロケット");
+        assert_eq!(base_title("1Q84"), "1Q84");
+        assert_eq!(base_title("海の上"), "海の上");
+        assert_eq!(title_key("また、同じ夢を見ていた"), "また同じ夢を見ていた");
+        assert_eq!(title_key("Re:ゼロから ＡＢＣ"), "reゼロからabc");
+        assert_eq!(queries("ダンジョン飯 ワールドガイド 2 (ビームコミックス)"), ["ダンジョン飯 ワールドガイド 2", "ダンジョン飯 ワールドガイド", "ダンジョン飯"]);
     }
 
     #[test]
-    fn reads_a_deck() {
-        let v = json!({
-            "deckId": 96859, "originalTitle": "よつばと！", "romajiTitle": "Yotsuba to!", "englishTitle": "Yotsuba&!",
-            "aliases": ["Yotsuba!", ""], "characterCount": 167600, "wordCount": 63853, "uniqueWordCount": 7409,
-            "difficultyRaw": 0.91, "coverage": 81.89, "uniqueCoverage": 44.19, "childrenDeckCount": 15,
-            "popularityCounts": {"inLists": 156, "favourites": 84, "studyDecks": 147},
-            "links": [{"linkType": 1, "url": "https://example.com/1"}, {"linkType": 4, "url": "https://anilist.co/manga/30104"}],
-            "genres": [3, 14], "tags": [{"tagId": 223, "name": "Family", "percentage": 99}]
-        });
-        let d = Deck::from_api(&v, 1).unwrap();
-        assert_eq!(d.id, 96859);
-        assert_eq!(d.titles, ["よつばと！", "Yotsuba to!", "Yotsuba&!", "Yotsuba!"]);
-        assert_eq!(d.anilist_id, Some(30104));
-        assert_eq!((d.in_lists, d.volumes, d.learner_rank), (156, 15, 1));
-        assert_eq!(d.tags, [("Family".to_string(), 99)]);
-        assert_eq!(d.coverage, Some(81.89));
-        // Without a key, jiten sends no coverage.
-        let anonymous = Deck::from_api(&json!({"deckId": 1, "coverage": null}), 5).unwrap();
-        assert_eq!(anonymous.coverage, None);
+    fn matches_books_to_decks() {
+        let series = deck(55244, "娘じゃなくて私が好きなの!?", 1.64);
+        let mut volume = deck(60001, "娘じゃなくて私が好きなの!? 2", 1.7);
+        volume.parent_deck_id = Some(55244);
+        let mut manga = deck(104940, "娘じゃなくて私が好きなの!?", 2.2);
+        manga.media_type = 9;
+        let found = best_match("娘じゃなくて私が好きなの!?(2) (電撃文庫)", &[manga.clone(), volume.clone(), series.clone()]);
+        assert_eq!(found.map(|d| d.deck_id), Some(55244));
+        // A manga of the same name isn't the book.
+        assert_eq!(best_match("娘じゃなくて私が好きなの!?", &[manga]), None);
+        // An edition's subtitle; a deck whose title only shares a word doesn't count.
+        assert_eq!(best_match("コンビニ人間 新装版", &[deck(1, "コンビニ人間", 2.2)]).map(|d| d.deck_id), Some(1));
+        assert_eq!(best_match("人間失格", &[deck(2, "人間", 2.0)]), None);
+        // The English title counts too.
+        let mut howl = deck(3, "魔法使いハウルと火の悪魔", 2.4);
+        howl.english_title = Some("Howl's Moving Castle".into());
+        assert_eq!(best_match("Howl's Moving Castle", &[howl]).map(|d| d.deck_id), Some(3));
+    }
+
+    #[test]
+    fn finds_the_comfortable_level() {
+        // Read quickly up to 2.4; 3.1 was finished but slowly.
+        let seeds = [
+            seed("a", deck(1, "a", 2.0), true, 1.0, Some(9000.0)),
+            seed("b", deck(2, "b", 2.4), true, 1.0, Some(8500.0)),
+            seed("c", deck(3, "c", 3.1), true, 1.0, Some(5000.0)),
+            seed("d", deck(4, "d", 3.6), false, 0.05, None),
+        ];
+        assert_eq!(comfortable_level(&seeds), Some(2.4));
+        // Nothing read far yet: the middle of what's on the shelf.
+        let unread = [seed("a", deck(1, "a", 2.0), false, 0.0, None), seed("b", deck(2, "b", 3.0), false, 0.1, None)];
+        assert_eq!(comfortable_level(&unread), Some(2.5));
+        assert_eq!(comfortable_level(&[]), None);
+    }
+
+    #[test]
+    fn fits_a_little_above_the_level() {
+        let at = |d: f64| fit(Some(d), Some(2.4));
+        assert!(at(2.55) > 0.99);
+        assert!(at(2.4) > at(3.0));
+        assert!(at(2.0) > at(3.0), "easier beats harder by the same distance");
+        assert!(at(4.0) < 0.01);
+        assert_eq!(fit(None, Some(2.4)), fit(Some(2.0), None));
+    }
+
+    #[test]
+    fn ranks_suggestions() {
+        let seeds = [seed("a", deck(1, "コンビニ人間", 2.2), true, 1.0, None), seed("b", deck(2, "また、同じ夢を見ていた", 1.3), true, 1.0, None)];
+        let similar = vec![
+            vec![
+                Similar { deck: deck(10, "信仰", 2.2), similarity: 0.6 },
+                Similar { deck: deck(11, "電気サーカス", 2.9), similarity: 0.7 },
+                Similar { deck: deck(12, "owned", 2.2), similarity: 0.9 },
+                Similar { deck: deck(2, "また、同じ夢を見ていた", 1.3), similarity: 0.5 },
+            ],
+            vec![Similar { deck: deck(13, "君の膵臓をたべたい", 1.5), similarity: 0.65 }, Similar { deck: deck(10, "信仰", 2.2), similarity: 0.3 }],
+        ];
+        let owned: HashSet<i64> = [1, 2, 12].into();
+        let ranked = rank(&seeds, &similar, Some(2.2), |d| owned.contains(&d.deck_id), 10);
+        let ids: Vec<i64> = ranked.iter().map(|r| r.deck.deck_id).collect();
+        // 信仰 is like both books and at the reader's level; the owned and the seeds themselves are left out.
+        assert_eq!(ids[0], 10);
+        assert!(!ids.contains(&12) && !ids.contains(&2) && !ids.contains(&1));
+        assert_eq!(ranked[0].because, 0);
+        // 電気サーカス (2.9) is compared with the hardest book read; 君の膵臓 (1.5) with the easiest.
+        let by_id = |id| ranked.iter().find(|r| r.deck.deck_id == id).unwrap();
+        assert_eq!(by_id(11).reference, Some(0));
+        assert_eq!(by_id(13).reference, Some(1));
+        assert_eq!(by_id(13).because, 1);
+        // A series' volumes count as the series, once.
+        let mut v1 = deck(20, "series 1", 2.2);
+        v1.parent_deck_id = Some(19);
+        let mut v2 = deck(21, "series 2", 2.2);
+        v2.parent_deck_id = Some(19);
+        let lists = vec![vec![Similar { deck: v1, similarity: 0.5 }, Similar { deck: v2, similarity: 0.5 }]];
+        assert_eq!(rank(&seeds[..1], &lists, Some(2.2), |_| false, 10).len(), 1);
+        // So do a book and its sequel filed apart.
+        let lists = vec![vec![
+            Similar { deck: deck(30, "Hello,Hello and Hello", 2.2), similarity: 0.6 },
+            Similar { deck: deck(31, "Hello,Hello and Hello~piece of mind~", 2.2), similarity: 0.5 },
+            Similar { deck: deck(32, "Hello world", 2.2), similarity: 0.4 },
+        ]];
+        let ids: Vec<i64> = rank(&seeds[..1], &lists, Some(2.2), |_| false, 10).iter().map(|r| r.deck.deck_id).collect();
+        assert_eq!(ids, [30, 32]);
     }
 }

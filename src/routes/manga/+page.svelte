@@ -60,6 +60,10 @@
       play: "Play",
       pause: "Pause",
       volume: "Volume",
+      zoom: "Zoom",
+      zoomIn: "Zoom in (+, or Ctrl and the scroll wheel)",
+      zoomOut: "Zoom out (−)",
+      zoomFit: "Fit the page to the window (0, or double-click)",
     },
     ja: {
       library: "ライブラリ",
@@ -100,6 +104,10 @@
       play: "再生",
       pause: "一時停止",
       volume: "音量",
+      zoom: "拡大",
+      zoomIn: "拡大（+ またはCtrl＋ホイール）",
+      zoomOut: "縮小（−）",
+      zoomFit: "ページ全体を表示（0 またはダブルクリック）",
     },
   });
 
@@ -115,6 +123,12 @@
    * Anki Beacon, Gromit hears of a new card up to a couple of seconds late.
    */
   const FOCUS_GRACE_MS = 3000;
+  /** How far the pages may be zoomed in, from fitting the window. */
+  const MAX_ZOOM = 6;
+  /** One press of the zoom buttons or keys. */
+  const ZOOM_STEP = 1.25;
+  /** How far a press travels before it drags the zoomed page rather than clicking. */
+  const DRAG_PX = 5;
 
   type Size = { w: number; h: number };
 
@@ -128,8 +142,17 @@
   let selected = $state<{ page: number; id: number } | null>(null);
   let error = $state("");
   let loading = $state(true);
-  /** The pages' height on screen; side by side, they share it. */
+  /** The pages' height when they fit the window; side by side, they share it. */
   let height = $state(1);
+  /** Zoom on top of that (1 shows the whole spread), and how far the zoomed spread is moved off centre. */
+  let zoom = $state(1);
+  let pan = $state.raw({ x: 0, y: 0 });
+  /** A press on the zoomed page; once it travels, a drag moving the page about. */
+  let drag = $state.raw<{ id: number; x: number; y: number; from: { x: number; y: number }; moving: boolean } | null>(null);
+  /** The last press moved the page, so its click mustn't pick the bubble it ended on. */
+  let dragged = false;
+  /** When the wheel last moved, to tell a fresh turn of it from the tail of a touchpad fling. */
+  let lastWheelEvent = 0;
   let ocrAvailable = $state(false);
   /** The OCR model's download, while it's on its way (or why it failed). */
   let ocrModel = $state<OcrStatus | null>(null);
@@ -164,6 +187,10 @@
   const pageIndex = $derived(shown[0] ?? 0);
   const lastShown = $derived(shown[shown.length - 1] ?? 0);
   const regionCount = $derived(texts.reduce((n, p) => n + (p ? regionsOf(p).length : 0), 0));
+  /** The spread's width for each pixel of its height. */
+  const across = $derived(sizes.reduce((sum, s) => sum + s.w / s.h, 0) || 1);
+  /** The pages' height on screen, zoomed. */
+  const drawn = $derived(height * zoom);
   const twoPages = $derived(settings["manga.spread"]);
   const shifted = $derived(!!opened && settings["manga.shifted"].includes(opened.book.id));
   /** How the pages fall into spreads; wide pages (known for comics) stay on their own. */
@@ -196,9 +223,82 @@
     if (!stage) return;
     const pad = ui.focus ? 0 : 32;
     // Side by side, the pages are the same height, as in a printed book.
-    const across = sizes.reduce((sum, s) => sum + s.w / s.h, 0) || 1;
     const tallest = Math.max(...sizes.map((s) => s.h));
     height = Math.max(1, Math.min(stage.clientHeight - pad, (stage.clientWidth - pad) / across, tallest * MAX_SCALE));
+    pan = clampPan(pan);
+  }
+
+  /** Keeps the zoomed spread covering the stage: it moves only as far as there's more page to see. */
+  function clampPan(p: { x: number; y: number }) {
+    if (!stage) return p;
+    const room = { x: Math.max(0, (drawn * across - stage.clientWidth) / 2), y: Math.max(0, (drawn - stage.clientHeight) / 2) };
+    return { x: Math.max(-room.x, Math.min(room.x, p.x)), y: Math.max(-room.y, Math.min(room.y, p.y)) };
+  }
+
+  /** Zooms to `to`, keeping the point `at` (in the window) still; the middle of the stage if none. */
+  function zoomTo(to: number, at?: { x: number; y: number }) {
+    if (!stage) return;
+    const next = Math.max(1, Math.min(MAX_ZOOM, to));
+    const r = stage.getBoundingClientRect();
+    const p = at ? { x: at.x - r.left - r.width / 2, y: at.y - r.top - r.height / 2 } : { x: 0, y: 0 };
+    const ratio = next / zoom;
+    zoom = next;
+    pan = clampPan({ x: p.x - (p.x - pan.x) * ratio, y: p.y - (p.y - pan.y) * ratio });
+  }
+
+  /** Back to the whole spread in view. */
+  function fit() {
+    zoom = 1;
+    pan = { x: 0, y: 0 };
+    drag = null;
+  }
+
+  /** A zoomed page shows where reading starts (the top, at the right for manga), or where it ends. */
+  function toEdge(end: boolean) {
+    const right = rtl !== end;
+    // Moving the spread right and down shows its left side and top.
+    pan = clampPan({ x: right ? -Infinity : Infinity, y: end ? -Infinity : Infinity });
+  }
+
+  function onPointerDown(e: PointerEvent) {
+    dragged = false;
+    if (zoom <= 1 || e.button !== 0 || (e.target as Element).closest?.("button, .hud")) return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, from: pan, moving: false };
+  }
+
+  function onPointerMove(e: PointerEvent) {
+    if (drag?.id !== e.pointerId) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (!drag.moving) {
+      // Until it travels it's a click, which on text picks the bubble.
+      if (Math.hypot(dx, dy) < DRAG_PX) return;
+      drag = { ...drag, moving: true };
+      stage?.setPointerCapture(e.pointerId);
+    }
+    pan = clampPan({ x: drag.from.x + dx, y: drag.from.y + dy });
+  }
+
+  function endDrag(e: PointerEvent) {
+    if (drag?.id !== e.pointerId) return;
+    dragged = drag.moving;
+    drag = null;
+  }
+
+  /**
+   * While the zoomed page is pressed, Hachidori doesn't see the pointer move:
+   * a drag over text moves the page rather than selecting the text to look up.
+   * It still sees the press and release, so a click closes its pop-up as before.
+   */
+  function hideMovesFromPopups(e: MouseEvent) {
+    if (drag) e.stopImmediatePropagation();
+  }
+
+  /** Double-clicking the art (not text, which selects a word) zooms in there, and out again. */
+  function onDoubleClick(e: MouseEvent) {
+    if ((e.target as Element).closest?.(".region, button, .hud")) return;
+    if (zoom > 1) fit();
+    else zoomTo(2, { x: e.clientX, y: e.clientY });
   }
 
   /** The page's text: the PDF's own, or from .mokuro / OCR. */
@@ -217,8 +317,11 @@
     texts = texts.map((p, i) => (i === slot ? fitted : p));
   }
 
-  /** Shows the spread with page `n` in it. */
-  async function show(n: number) {
+  /**
+   * Shows the spread with page `n` in it. Zoom stays from page to page: a new
+   * one opens where its reading starts, or at its end when stepping back to it.
+   */
+  async function show(n: number, atEnd = false) {
     if (!opened) return;
     const seq = ++loadSeq;
     const target = spreadAt(n);
@@ -228,6 +331,7 @@
       if (isPdf) {
         if (!pdf) return;
         logPage();
+        const turned = target.join() !== shown.join();
         shown = target;
         selected = null;
         texts = target.map(() => null);
@@ -239,6 +343,7 @@
         }
         sizes = target.map((_, i) => ({ w: canvases[i].width, h: canvases[i].height }));
         fitStage();
+        if (turned) toEdge(atEnd);
         shownAt = Date.now();
         loading = false;
         let own = false;
@@ -265,11 +370,14 @@
         if (seq !== loadSeq) return;
         // The new spread is ready: log the one being left, then swap them at once.
         logPage();
+        // The same spread shown again (the OCR model arriving) stays where it was.
+        const turned = target.join() !== shown.join();
         shown = target;
         selected = null;
         sizes = images.map((img) => ({ w: img.naturalWidth, h: img.naturalHeight }));
         texts = target.map(() => null);
         fitStage();
+        if (turned) toEdge(atEnd);
         shownAt = Date.now();
         loading = false;
         target.forEach((p, i) => textFor(p).then((found) => setText(seq, i, found)));
@@ -343,7 +451,7 @@
   }
 
   const next = () => lastShown < total - 1 && show(lastShown + 1);
-  const prev = () => pageIndex > 0 && show(pageIndex - 1);
+  const prev = () => pageIndex > 0 && show(pageIndex - 1, true);
 
   function setTwoPages(two: boolean) {
     if (two === twoPages) return;
@@ -592,8 +700,16 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.defaultPrevented || e.altKey || e.metaKey) return;
     if ((e.target as HTMLElement)?.closest?.("input, textarea, select")) return;
+    // +, − and 0 zoom, with Ctrl as in a browser or without.
+    if (e.key === "+" || e.key === "=" || e.key === "-" || e.key === "_" || e.key === "0") {
+      e.preventDefault();
+      if (e.key === "0") fit();
+      else zoomTo(e.key === "+" || e.key === "=" ? zoom * ZOOM_STEP : zoom / ZOOM_STEP);
+      return;
+    }
+    if (e.ctrlKey) return;
     const forward = rtl ? ["ArrowLeft", "ArrowDown", "PageDown", " "] : ["ArrowRight", "ArrowDown", "PageDown", " "];
     const back = rtl ? ["ArrowRight", "ArrowUp", "PageUp"] : ["ArrowLeft", "ArrowUp", "PageUp"];
     if (forward.includes(e.key)) {
@@ -617,7 +733,26 @@
   }
 
   function onWheel(e: WheelEvent) {
+    const px = (d: number) => d * (e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? (stage?.clientHeight ?? 800) : 1);
+    // Ctrl and the wheel (or a pinch on a touchpad, which arrives as that) zooms where the pointer is.
+    if (e.ctrlKey) {
+      e.preventDefault();
+      zoomTo(zoom * Math.exp(Math.max(-1, Math.min(1, -px(e.deltaY) / 400))), { x: e.clientX, y: e.clientY });
+      return;
+    }
     const now = Date.now();
+    // A pause before this wheel event: the start of a new turn, not the tail of a touchpad fling.
+    const fresh = now - lastWheelEvent > 200;
+    lastWheelEvent = now;
+    // Zoomed in, the wheel moves about the page. Turned again at its top or bottom, it turns the page.
+    if (zoom > 1) {
+      e.preventDefault();
+      const sideways = e.shiftKey && !e.deltaX;
+      const moved = clampPan({ x: pan.x - px(sideways ? e.deltaY : e.deltaX), y: pan.y - px(sideways ? 0 : e.deltaY) });
+      const atEdge = !sideways && e.deltaY !== 0 && moved.y === pan.y;
+      pan = moved;
+      if (!atEdge || !fresh) return;
+    }
     if (now - lastWheel < 250) return;
     lastWheel = now;
     if (e.deltaY > 0) next();
@@ -632,6 +767,8 @@
     const unlisten: (() => void)[] = [];
     const keep = (u: () => void) => (disposed ? u() : unlisten.push(u));
     if (stage) observer.observe(stage);
+    // Capturing on the window comes before Hachidori's listener on the document.
+    window.addEventListener("mousemove", hideMovesFromPopups, true);
     (async () => {
       if (!id) {
         error = "No book was chosen.";
@@ -702,6 +839,7 @@
       unlisten.forEach((u) => u());
       api.miningWatch(false).catch(() => {});
       observer.disconnect();
+      window.removeEventListener("mousemove", hideMovesFromPopups, true);
       clearTimeout(idleTimer);
       music.dispose();
       clearInterval(pushTimer);
@@ -716,8 +854,13 @@
 
 <svelte:window
   onkeydown={onKey}
-  onpointermove={wake}
+  onpointermove={(e) => {
+    wake();
+    onPointerMove(e);
+  }}
   onpointerdown={(e) => musicOpen && !(e.target as Element).closest?.(".music-wrap") && (musicOpen = false)}
+  onpointerup={endDrag}
+  onpointercancel={endDrag}
 />
 
 {#snippet musicControl()}
@@ -763,6 +906,18 @@
   {/if}
 {/snippet}
 
+{#snippet zoomControls()}
+  <div class="seg zoom" role="group" aria-label={t.s.zoom}>
+    <button type="button" class="gel" aria-label={t.s.zoomOut} title={t.s.zoomOut} disabled={zoom <= 1} onclick={() => zoomTo(zoom / ZOOM_STEP)}>
+      <Icon name="zoom-out" size={18} />
+    </button>
+    <button type="button" class="gel pct" title={t.s.zoomFit} disabled={zoom <= 1} onclick={fit}>{Math.round(zoom * 100)}%</button>
+    <button type="button" class="gel" aria-label={t.s.zoomIn} title={t.s.zoomIn} disabled={zoom >= MAX_ZOOM} onclick={() => zoomTo(zoom * ZOOM_STEP)}>
+      <Icon name="zoom-in" size={18} />
+    </button>
+  </div>
+{/snippet}
+
 <div class="manga" class:focus={ui.focus} class:idle={ui.focus && idle}>
   {#if !ui.focus}
     <div class="toolbar">
@@ -790,11 +945,27 @@
     </div>
   {/if}
 
-  <div class="stage" bind:this={stage} onwheel={onWheel}>
-    <div class="spread" class:rtl class:two={shown.length > 1} style:height="{height}px">
+  <!-- svelte-ignore a11y_no_static_element_interactions (the pointer only moves the zoomed page; keys and buttons do the same) -->
+  <div
+    class="stage"
+    class:zoomed={zoom > 1}
+    class:dragging={!!drag?.moving}
+    bind:this={stage}
+    onwheel={onWheel}
+    onpointerdown={onPointerDown}
+    ondblclick={onDoubleClick}
+    onselectstart={(e) => drag && e.preventDefault()}
+    ondragstart={(e) => drag && e.preventDefault()}
+    onclickcapture={(e) => {
+      if (!dragged) return;
+      dragged = false;
+      e.stopPropagation();
+    }}
+  >
+    <div class="spread" class:rtl class:two={shown.length > 1} style:height="{drawn}px" style:translate="{pan.x}px {pan.y}px">
       {#each shown as n, i (i)}
         {@const size = sizes[i] ?? sizes[0]}
-        {@const k = height / size.h}
+        {@const k = drawn / size.h}
         <!-- The page at its natural size, scaled as a whole, so the text layer stays on the ink. -->
         {@const binding = shown.length > 1 ? ((i === 0) === rtl ? "left" : "right") : null}
         <div class="slot" class:inner-left={binding === "left"} class:inner-right={binding === "right"} style:width="{size.w * k}px">
@@ -824,6 +995,7 @@
       <div class="hud fabs">
         {@render musicControl()}
         {@render layoutControls()}
+        {@render zoomControls()}
         <button type="button" class="gel silver square" aria-label={t.s.exitFullScreen} title={t.s.exitFullScreen} onclick={exitFocus}><Icon name="shrink" size={18} /></button>
       </div>
       <span class="hud folio" dir="ltr">{pageLabel}</span>
@@ -833,13 +1005,17 @@
   </div>
 
   {#if opened && !ui.focus}
-    <div class="strip glass" role="group" aria-label={t.s.pages} bind:this={strip} dir={rtl ? "rtl" : "ltr"}>
-      {#each thumbs as n (n)}
-        <button type="button" class="thumb" class:shown={shown.includes(n)} aria-label={t.s.page(n + 1)} aria-current={n === pageIndex ? "page" : undefined} onclick={() => show(n)}>
-          {#if !isPdf}<img src={bookUrl(opened.book.id, opened.pages[n])} alt="" loading="lazy" />{:else}<span class="pdfthumb"></span>{/if}
-          <span>{n + 1}</span>
-        </button>
-      {/each}
+    <!-- Zoom sits by the page strip (which scrolls), leaving the toolbar on one row. -->
+    <div class="foot">
+      <div class="strip glass" role="group" aria-label={t.s.pages} bind:this={strip} dir={rtl ? "rtl" : "ltr"}>
+        {#each thumbs as n (n)}
+          <button type="button" class="thumb" class:shown={shown.includes(n)} aria-label={t.s.page(n + 1)} aria-current={n === pageIndex ? "page" : undefined} onclick={() => show(n)}>
+            {#if !isPdf}<img src={bookUrl(opened.book.id, opened.pages[n])} alt="" loading="lazy" />{:else}<span class="pdfthumb"></span>{/if}
+            <span>{n + 1}</span>
+          </button>
+        {/each}
+      </div>
+      <div class="zoombar glass">{@render zoomControls()}</div>
     </div>
   {/if}
   {#if remote}
@@ -937,6 +1113,11 @@
   .seg .gel {
     width: 40px;
     padding: 0;
+  }
+  .seg .gel.pct {
+    width: 52px;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
   }
   .music-wrap {
     position: relative;
@@ -1059,6 +1240,18 @@
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(220, 240, 252, 0.4));
     box-shadow: inset 0 1px 0 #fff, inset 0 0 40px rgba(0, 80, 140, 0.08), 0 14px 34px rgba(3, 58, 104, 0.14);
   }
+  /* Zoomed in: the page, text and all, is dragged about. */
+  .stage.zoomed,
+  .stage.zoomed :global(.region) {
+    cursor: grab;
+  }
+  .stage.zoomed {
+    touch-action: none;
+  }
+  .stage.dragging,
+  .stage.dragging :global(.region) {
+    cursor: grabbing;
+  }
   /* Full screen: the pages on a dark ground, nothing else. */
   .focus .stage {
     border-radius: 0;
@@ -1067,6 +1260,11 @@
   }
   .idle .stage {
     cursor: none;
+  }
+  /* Full screen: the arrow over vertical text, as in the book reader (the
+     vertical I-beam made the pointer lag on Windows). Zoomed, it's the hand. */
+  .focus .stage:not(.zoomed) :global(:is(.region.v, .ln.v)) {
+    cursor: default;
   }
   /* One page, or two side by side (in reading order: right to left for manga), centred. */
   .spread {
@@ -1194,7 +1392,19 @@
     padding: 16px 22px;
     color: #7a1f0c;
   }
+  .foot {
+    display: flex;
+    gap: 12px;
+  }
+  .zoombar {
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    border-radius: 16px;
+  }
   .strip {
+    flex: 1;
+    min-width: 0;
     display: flex;
     gap: 6px;
     padding: 6px;

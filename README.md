@@ -39,6 +39,7 @@ Screenshots are of public-domain books from [Aozora Bunko](https://www.aozora.gr
 - **Manga and PDFs.**
   - **Mokuro'd manga:** a CBZ with its `.mokuro` beside it, or mokuro's own output (a `.mokuro` file and its folder of pages).
   - **Two-page spreads**, as a printed volume lies open: right to left, the cover and wide (already two-page) scans on their own, with a button to shift the pairs by a page for volumes whose scans don't line up. One page at a time is a click away, and F11 reads full screen.
+  - **Zoom** with Ctrl and the scroll wheel (or a touchpad pinch), `+` and `−`, or a double-click on the art, and `0` fits the page again. Drag the page (bubbles too) or scroll to look around it; scrolling on past its top or bottom turns the page. Zoom stays as you read: the next page opens where its reading starts, at the top right, and stepping back opens the previous one at its end. Hover pop-ups work at any zoom; drag-to-select look-ups work at 100%.
   - **The [mokuro.moe](https://mokuro.moe/catalog/) catalog:** browse over a thousand series by popularity (AniList members), rating, genre or how easy they are for you, and add volumes to the library in one click. The catalog, each series and the covers are kept on disk, so it opens at once and refreshes behind the grid.
   - **Difficulty and what you know:** each series' [jiten.moe](https://jiten.moe) difficulty and, with your jiten API key, the share of its words you know and about how many new words a page. Editions of one work are grouped.
   - **For you:** three picks at the top of the catalog, from your taste (Tidepool's log of what you read and watch, your jiten list, what you read in Gromit) and the right difficulty for you, plus one outside your usual stories. They learn from what you open, add, read and dismiss.
@@ -55,11 +56,15 @@ Screenshots are of public-domain books from [Aozora Bunko](https://www.aozora.gr
 - **Insights.**
   - Today's minutes against a goal, streaks, the week, best day and reading speed.
   - A 26-week calendar, per-book times, and the last book you finished.
+- **What to read next.**
+  - Japanese novels like the ones you've read lately, from [jiten.moe](https://jiten.moe), near the difficulty you read comfortably. That's judged by how fast you got through each book.
+  - Each says which of your books it's like, how it compares in difficulty, and about how long it would take at your pace. A click opens its jiten.moe page, with a description and where to buy it.
+  - Only your Japanese books' titles go to jiten.moe. Hide a suggestion, stop one of your books counting (its ⋯ menu), or turn suggestions off under Sync & settings.
 - **Matcha sync.**
   - Reading positions through KOReader sync on a CrossPoint server. Positions travel as real xpointers, so Matcha lands on the same sentence.
   - Manga and PDF pages too, as the page number. A volume read as a folder on Matcha and as a `.cbz` here still finds its place.
   - Nothing needs changing on the Matcha side: Gromit speaks what its firmware already sends.
-  - Reading time through CrossPoint's insights.
+  - Reading time through CrossPoint's insights. A plain KOReader sync server (`koreader/kosync`) keeps positions only, and that's not an error.
 - **Tidepool.**
   - Every page read goes into `reading-log.sqlite`, counted the way GameSentenceMiner and Tidepool count characters.
   - The window title names the book.

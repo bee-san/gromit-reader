@@ -1278,6 +1278,11 @@
     writing-mode: vertical-rl;
     text-orientation: mixed;
   }
+  /* Full screen: the arrow over vertical text. The vertical I-beam made the
+     pointer lag there on Windows; the arrow is one of its own cursors. */
+  .reader.focus .flow.vertical {
+    cursor: default;
+  }
 
   /* The book's own markup, after chapter.ts has cleaned it. */
   .flow :global(p) {

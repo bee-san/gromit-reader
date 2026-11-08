@@ -103,6 +103,9 @@
       detected: "Book language and text direction are detected automatically",
       detectedSub: "Japanese, English and more · vertical or horizontal follows each book",
       goal: "Daily reading goal (minutes)",
+      suggest: "Suggest Japanese novels to read next",
+      suggestSub: "In the library, from jiten.moe: novels like the Japanese books you've read, near the difficulty you read comfortably. jiten.moe is sent those books' titles; your reading log stays on this PC",
+      unhide: (n: number) => (n === 1 ? "Bring back 1 hidden suggestion" : `Bring back ${n} hidden suggestions`),
       // Matcha
       matcha: "Matcha devices",
       server: "Sync server",
@@ -282,6 +285,9 @@
       detected: "本の言語と組み方向は自動で判定します",
       detectedSub: "日本語・英語など · 縦書きか横書きかは本ごとに従います",
       goal: "1日の読書目標（分）",
+      suggest: "次に読む小説を提案する",
+      suggestSub: "ライブラリに、jiten.moe から、読んだ日本語の本に近く、無理なく読める難しさの小説を表示します。jiten.moe にはその本のタイトルが送られます。読書記録はこのPCから出ません",
+      unhide: (n: number) => `非表示にした提案（${n}件）を戻す`,
       matcha: "Matcha端末",
       server: "同期サーバー",
       user: "ユーザー名",
@@ -779,6 +785,10 @@
           <span><b>{t.s.detected}</b><small>{t.s.detectedSub}</small></span>
         </div>
         <Switch checked={settings["manga.spread"]} label={t.s.spreads} sub={t.s.spreadsSub} onchange={set("manga.spread")} />
+        <Switch checked={settings["suggest.books"]} label={t.s.suggest} sub={t.s.suggestSub} onchange={set("suggest.books")} />
+        {#if settings["suggest.books"] && settings["suggest.hidden"].length}
+          <button type="button" class="gel small silver unhide" onclick={() => setSetting("suggest.hidden", [])}>{t.s.unhide(settings["suggest.hidden"].length)}</button>
+        {/if}
         <label class="field">
           {t.s.goal}
           <input type="number" min="5" max="600" value={settings["insights.dailyGoalMin"]} onchange={(e) => setSetting("insights.dailyGoalMin", Math.max(5, Math.min(600, Number(e.currentTarget.value) || 60)))} />
@@ -911,6 +921,9 @@
 </Page>
 
 <style>
+  .unhide {
+    align-self: flex-start;
+  }
   .head h1 {
     margin: 0;
     font-size: 26px;

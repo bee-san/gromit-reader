@@ -63,6 +63,8 @@ pub enum RelayState {
 pub struct Relay {
     state: Mutex<State>,
     stop: AtomicBool,
+    /// Where it listens, for the host's `listening` frame.
+    port: u16,
 }
 
 fn send(peer: &Peer, frame: &Value) {
@@ -185,7 +187,7 @@ fn serve_connection(relay: Arc<Relay>, stream: TcpStream, peer: SocketAddr) {
                 Joined::Refused(Some("Another browser on this computer is already sharing."))
             } else {
                 state.host = Some(Peer { id: connection, tx: tx.clone() });
-                let _ = tx.send(Out::Text(json!({ "kind": "listening", "port": PORT }).to_string()));
+                let _ = tx.send(Out::Text(json!({ "kind": "listening", "port": relay.port }).to_string()));
                 Joined::Host
             }
         } else if state.host.is_none() {
@@ -266,11 +268,21 @@ fn pump(relay: &Relay, ws: &mut WebSocket<TcpStream>, rx: &Receiver<Out>, client
     }
 }
 
+/// Relays on 127.0.0.1:port until the process ends, outside the app
+/// (src/relayserver.rs, for Hachidori's own sharing tests). False when the
+/// port is taken.
+pub fn serve(port: u16) -> bool {
+    let Some(_relay) = start(port) else { return false };
+    loop {
+        std::thread::park();
+    }
+}
+
 /// Starts relaying on 127.0.0.1:port; None when the port is taken.
 fn start(port: u16) -> Option<Arc<Relay>> {
     let listener = TcpListener::bind(("127.0.0.1", port)).ok()?;
     listener.set_nonblocking(true).ok()?;
-    let relay = Arc::new(Relay { state: Mutex::new(State::default()), stop: AtomicBool::new(false) });
+    let relay = Arc::new(Relay { state: Mutex::new(State::default()), stop: AtomicBool::new(false), port });
     let accepting = relay.clone();
     std::thread::spawn(move || {
         let mut last_ping = Instant::now();
@@ -455,7 +467,8 @@ mod tests {
         assert!(connect("/link", "chrome-extension://linked").is_err());
         assert!(connect("/host", "https://example.com").is_err());
         let (mut host, _) = connect("/host", "chrome-extension://host").expect("host connects");
-        assert_eq!(text(&mut host)["kind"], "listening");
+        let listening = text(&mut host);
+        assert_eq!((listening["kind"].as_str(), listening["port"].as_u64()), (Some("listening"), Some(port as u64)));
         let (mut client, _) = connect("/link", "chrome-extension://linked").expect("client connects");
         let open = text(&mut host);
         assert_eq!((open["kind"].as_str(), open["origin"].as_str()), (Some("client-open"), Some("chrome-extension://linked")));
