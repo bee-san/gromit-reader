@@ -39,6 +39,7 @@ Screenshots are of public-domain books from [Aozora Bunko](https://www.aozora.gr
 - **Manga and PDFs.**
   - **Mokuro'd manga:** a CBZ with its `.mokuro` beside it, or mokuro's own output (a `.mokuro` file and its folder of pages).
   - **Two-page spreads**, as a printed volume lies open: right to left, the cover and wide (already two-page) scans on their own, with a button to shift the pairs by a page for volumes whose scans don't line up. One page at a time is a click away, and F11 reads full screen.
+  - **Zoom** with Ctrl and the scroll wheel (or a touchpad pinch), `+` and `−`, or a double-click on the art, and `0` fits the page again. Drag the page (bubbles too) or scroll to look around it; scrolling on past its top or bottom turns the page. Zoom stays as you read: the next page opens where its reading starts, at the top right, and stepping back opens the previous one at its end. Hover pop-ups work at any zoom; drag-to-select look-ups work at 100%.
   - **The [mokuro.moe](https://mokuro.moe/catalog/) catalog:** browse over a thousand series by genre, rating or wordiness, and add volumes to the library in one click. The catalog, each series and the covers are kept on disk, so it opens at once and refreshes behind the grid.
   - **OCR for everything else:** [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga), a 23 MB detector and recognizer fine-tuned on manga. It runs on your PC, about a page every 0.1 s, and is downloaded from Hugging Face the first time a page needs it.
   - Scanned PDFs are read in the background.
