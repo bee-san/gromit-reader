@@ -222,6 +222,7 @@ impl Backend {
             }
             "list_books" => {
                 self.finish_moe_downloads();
+                self.adopt_moe_downloads();
                 to_value(self.db.books()?)
             }
             // The catalog and its series come from the cache, however old, so they
@@ -1086,6 +1087,67 @@ impl Backend {
         }
     }
 
+    /// Puts volumes downloaded from the catalog in the library when their job
+    /// was lost: Gromit closed, or the catalog page left, before the download
+    /// was imported. (Removing a volume deletes its files, so a .cbz here that
+    /// isn't a book was never added.)
+    fn adopt_moe_downloads(&self) {
+        let Ok(folders) = std::fs::read_dir(self.moe_dir()) else { return };
+        let Ok(books) = self.db.books() else { return };
+        let have: HashSet<&str> = books.iter().map(|b| b.path.as_str()).collect();
+        let busy: Vec<PathBuf> = match self.moe_queue.lock() {
+            Ok(queue) => queue
+                .jobs
+                .iter()
+                .filter(|j| j.state != "done" && j.state != "failed")
+                .map(|j| moe::volume_path(&self.moe_dir(), &j.series, &j.volume))
+                .collect(),
+            Err(_) => return,
+        };
+        let mut found: Vec<(String, PathBuf)> = Vec::new();
+        for folder in folders.flatten() {
+            let Ok(files) = std::fs::read_dir(folder.path()) else { continue };
+            for file in files.flatten() {
+                let path = file.path();
+                let is_cbz = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cbz"));
+                // The .mokuro comes first and the .cbz last, so both there means the download finished.
+                if is_cbz && path.with_extension("mokuro").is_file() && !have.contains(path.to_string_lossy().as_ref()) && !busy.contains(&path) {
+                    found.push((folder.file_name().to_string_lossy().into_owned(), path));
+                }
+            }
+        }
+        if found.is_empty() {
+            return;
+        }
+        found.sort();
+        // The catalog's Japanese title for each series folder, as the catalog page names volumes.
+        let titles: HashMap<String, String> = self
+            .moe_library_cached()
+            .ok()
+            .flatten()
+            .and_then(|(_, v)| v.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|s| {
+                let name = s.get("name")?.as_str()?;
+                let title = s.pointer("/titles/native").and_then(Value::as_str).filter(|t| !t.trim().is_empty()).unwrap_or(name);
+                Some((moe::safe_name(name), title.trim().to_string()))
+            })
+            .collect();
+        for (folder, path) in found {
+            let base = titles.get(&folder).cloned().unwrap_or(folder);
+            let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let title = match volume_number(&stem) {
+                Some(n) => format!("{base} {n}"),
+                None => base,
+            };
+            let outcome = self.import_one(&path).and_then(|book| self.db.set_title(&book.id, &title));
+            if let Err(e) = outcome {
+                eprintln!("adding {} to the library: {e:#}", path.display());
+            }
+        }
+    }
+
     // ---- the catalog's suggestions -------------------------------------------
 
     /// The reader's jiten API key, if they gave one.
@@ -1714,4 +1776,18 @@ mod tests {
         assert_eq!(format_of(Path::new("scan.pdf")), Some("pdf"));
         assert_eq!(format_of(Path::new("notes.txt")), None);
     }
+}
+
+/// A volume's number, from the last number in its file name ("…_03" is 3).
+fn volume_number(name: &str) -> Option<u64> {
+    let digits: String = name
+        .chars()
+        .rev()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    digits.parse().ok()
 }

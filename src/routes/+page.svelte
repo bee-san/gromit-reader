@@ -72,10 +72,28 @@
       .slice(0, 2),
   );
 
+  /**
+   * What the search looks in: the title and author, and the file's own name and
+   * folder, so a mokuro.moe volume ("血の轍 3") is found by its series' romaji
+   * name ("Chi no Wadachi"), as the catalog's search finds it.
+   */
+  function searchText(b: Book): string {
+    const parts = b.path.split(/[\\/]/);
+    const file = (parts.at(-1) ?? "").replace(/\.[^.]+$/, "");
+    const folder = parts.at(-2) ?? "";
+    return `${b.title} ${b.author} ${file} ${folder}`.toLowerCase();
+  }
+
+  /** The mokuro.moe series a volume was downloaded from (its folder in Gromit's mokuro.moe folder), or null. */
+  function seriesOf(b: Book): string | null {
+    const parts = b.path.split(/[\\/]/);
+    return parts.length >= 3 && parts.at(-3) === "mokuro.moe" ? (parts.at(-2) ?? null) : null;
+  }
+
   const shelved = $derived.by(() => {
     const q = ui.search.trim().toLowerCase();
     return books.filter((b) => {
-      if (q && !`${b.title} ${b.author}`.toLowerCase().includes(q)) return false;
+      if (q && !searchText(b).includes(q)) return false;
       const lang = primaryLanguage(b.language);
       switch (shelf) {
         case "reading":
@@ -509,11 +527,19 @@
         <p class="small">{tr.s.emptyHint}</p>
       </div>
     {:else if loaded && shelved.length === 0}
-      <p class="quiet">{tr.s.nothingMatches}</p>
+      {#if ui.search.trim()}
+        <p class="quiet">
+          {tr.s.nothingMatchesSearch(ui.search.trim())}
+          <button type="button" class="gel silver small" onclick={() => (ui.search = "")}>{tr.s.clearSearch}</button>
+        </p>
+      {:else}
+        <p class="quiet">{tr.s.nothingMatches}</p>
+      {/if}
     {:else}
       <ul class="grid">
         {#each shelved as b (b.id)}
           {@const ahead = aheadDevice(b)}
+          {@const series = seriesOf(b)}
           <li
             class="item"
             oncontextmenu={(e) => {
@@ -540,6 +566,11 @@
                 <span class="prog"><span class="track"><span style:width="{pct(b)}%"></span></span><b>{pct(b)}%</b></span>
               {/if}
             </a>
+            {#if series}
+              <a class="series-link" href="/mokuro?series={encodeURIComponent(series)}" title={tr.s.openSeries(series)}>
+                <Icon name="books" size={13} /><span>{series}</span>
+              </a>
+            {/if}
             <button type="button" class="more" aria-label="{b.title}: …" aria-expanded={menuFor === b.id} onclick={() => (menuFor = menuFor === b.id ? null : b.id)}>⋯</button>
             {#if menuFor === b.id}
               <button type="button" class="scrim" aria-label={tr.s.close} onclick={() => (menuFor = null)}></button>
@@ -1135,6 +1166,31 @@
     font-size: 12px;
     font-weight: 700;
     color: #2a8c10;
+  }
+  .series-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    margin-top: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    text-decoration: none;
+    background: rgba(255, 255, 255, 0.7);
+    border: 1px solid rgba(120, 160, 190, 0.45);
+  }
+  .series-link span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .series-link:hover,
+  .series-link:focus-visible {
+    background: #fff;
+    border-color: var(--accent);
   }
   .more {
     position: absolute;

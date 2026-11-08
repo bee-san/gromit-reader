@@ -38,6 +38,8 @@
       next: "Next page",
       prev: "Previous page",
       pages: "Pages",
+      goTo: "Go to page (G)",
+      goToLabel: "Page number",
       page: (n: number) => `Page ${n}`,
       region: (n: number, text: string) => `Text region ${n}: ${text}`,
       regions: (n: number) => (n === 1 ? "1 text region" : `${n} text regions`),
@@ -82,6 +84,8 @@
       next: "次のページ",
       prev: "前のページ",
       pages: "ページ",
+      goTo: "ページへ移動（G）",
+      goToLabel: "ページ番号",
       page: (n: number) => `${n}ページ`,
       region: (n: number, text: string) => `テキスト領域 ${n}: ${text}`,
       regions: (n: number) => `テキスト領域 ${n}個`,
@@ -164,6 +168,8 @@
   /** Music from the folder in Settings, as in VN mode; its controls open from a toolbar button. */
   const music = new Music();
   let musicOpen = $state(false);
+  /** The page number being typed into the toolbar's (or full screen's) page box; null while it's closed. */
+  let goingTo = $state<number | string | null>(null);
 
   let stage = $state<HTMLDivElement>();
   let canvases = $state<HTMLCanvasElement[]>([]);
@@ -453,6 +459,36 @@
   const next = () => lastShown < total - 1 && show(lastShown + 1);
   const prev = () => pageIndex > 0 && show(pageIndex - 1, true);
 
+  /** Opens the page box with this page's number, selected, ready to type over. */
+  function openGoTo() {
+    goingTo = pageIndex + 1;
+  }
+
+  /** Shows the typed page (clamped to the book), and closes the box. */
+  function goToTyped() {
+    const typed = goingTo;
+    const n = Math.round(Number(typed));
+    goingTo = null;
+    if (typed !== null && typed !== "" && Number.isFinite(n)) show(Math.max(0, Math.min(total - 1, n - 1)));
+  }
+
+  function onGoToKey(e: KeyboardEvent) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      goToTyped();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      goingTo = null;
+    }
+  }
+
+  /** Focuses and selects the box as it opens. */
+  function selectOnOpen(el: HTMLInputElement) {
+    el.focus();
+    el.select();
+  }
+
   function setTwoPages(two: boolean) {
     if (two === twoPages) return;
     setSetting("manga.spread", two);
@@ -730,6 +766,10 @@
       if (ui.focus) exitFocus();
       else enterFocus();
     } else if (e.key === "F8") debug = !debug;
+    else if (e.key === "g" || e.key === "G") {
+      e.preventDefault();
+      openGoTo();
+    }
   }
 
   function onWheel(e: WheelEvent) {
@@ -918,6 +958,27 @@
   </div>
 {/snippet}
 
+{#snippet pageCount(cls: string)}
+  {#if goingTo !== null}
+    <span class="{cls} goto" dir="ltr">
+      <input
+        type="number"
+        inputmode="numeric"
+        min="1"
+        max={total}
+        aria-label={t.s.goToLabel}
+        bind:value={goingTo}
+        onkeydown={onGoToKey}
+        onblur={() => (goingTo = null)}
+        {@attach selectOnOpen}
+      />
+      <small>/ {total}</small>
+    </span>
+  {:else}
+    <button type="button" class="{cls} goto-btn" dir="ltr" title={t.s.goTo} onclick={openGoTo}>{pageLabel}</button>
+  {/if}
+{/snippet}
+
 <div class="manga" class:focus={ui.focus} class:idle={ui.focus && idle}>
   {#if !ui.focus}
     <div class="toolbar">
@@ -936,7 +997,7 @@
           <button type="button" class="gel" aria-label={t.s.prev} title={t.s.prev} disabled={pageIndex === 0} onclick={prev}>
             <Icon name={rtl ? "chevron" : "chevron-left"} size={18} />
           </button>
-          <span class="count" dir="ltr">{pageLabel}</span>
+          {@render pageCount("count")}
           <button type="button" class="gel" aria-label={t.s.next} title={t.s.next} disabled={lastShown >= total - 1} onclick={next}>
             <Icon name={rtl ? "chevron-left" : "chevron"} size={18} />
           </button>
@@ -998,7 +1059,7 @@
         {@render zoomControls()}
         <button type="button" class="gel silver square" aria-label={t.s.exitFullScreen} title={t.s.exitFullScreen} onclick={exitFocus}><Icon name="shrink" size={18} /></button>
       </div>
-      <span class="hud folio" dir="ltr">{pageLabel}</span>
+      {@render pageCount("hud folio")}
     {/if}
     {#if loading}<div class="loading">{t.s.loading}</div>{/if}
     {#if error}<div class="error glass" role="alert">{error}</div>{/if}
@@ -1223,6 +1284,34 @@
     background: radial-gradient(circle at 50% 120%, #8ff0ff 0%, #1aa6e6 50%, #0a5fa3 100%);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
   }
+  .goto-btn {
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: text;
+    border-radius: 8px;
+  }
+  .goto-btn:hover {
+    text-decoration: underline dotted;
+  }
+  .goto {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+  .goto input {
+    width: 4.5em;
+    font: inherit;
+    text-align: center;
+    padding: 2px 4px;
+    border-radius: 6px;
+    border: 1px solid var(--line, #9ab);
+  }
+  .goto small {
+    opacity: 0.8;
+  }
   .count {
     min-width: 96px;
     text-align: center;
@@ -1372,6 +1461,11 @@
     color: #e8f3fb;
     background: rgba(8, 19, 29, 0.6);
     pointer-events: none;
+  }
+  /* The page number in full screen opens the page box too. */
+  .folio.goto-btn,
+  .folio.goto {
+    pointer-events: auto;
   }
   .loading {
     position: absolute;
