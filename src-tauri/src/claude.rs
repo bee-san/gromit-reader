@@ -12,6 +12,10 @@ use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(180);
 
+/// The model asked unless Settings names another: Haiku, the fastest and
+/// cheapest. "default" in Settings means Claude Code's own default.
+pub const DEFAULT_MODEL: &str = "claude-haiku-5-5";
+
 const SYSTEM: &str = "You help someone read a book in a language they are learning. \
 Answer only from the text you are given. Never reveal or guess anything that happens after it. \
 Write plain text in short paragraphs, with no headings, tables or Markdown.";
@@ -77,6 +81,9 @@ fn find() -> Option<PathBuf> {
 fn command(exe: &PathBuf) -> Command {
     let mut cmd = Command::new(exe);
     hide_console(&mut cmd);
+    // Claude Code's update checks and telemetry cost seconds at every start
+    // (measured: 5.5–10 s to start with them, 3–4.5 s without).
+    cmd.env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1").env("DISABLE_AUTOUPDATER", "1");
     cmd
 }
 
@@ -240,11 +247,22 @@ struct CliResult {
 /// The effort Claude Code is asked to answer with, where it isn't its own default.
 /// A recap only retells text it's given: at low effort it answers in about a
 /// third of the time (16 s rather than 50 s for a manga's 40 pages), as well.
-fn effort(req: &ExplainRequest) -> Option<&'static str> {
-    (req.kind == "recap").then_some("low")
+fn effort(_req: &ExplainRequest) -> Option<&'static str> {
+    Some("low")
+}
+
+/// The model to ask: Settings' choice, Haiku when it names none, or Claude
+/// Code's own default when it says "default".
+fn model_for(setting: Option<&str>) -> Option<&str> {
+    match setting.map(str::trim) {
+        None | Some("") => Some(DEFAULT_MODEL),
+        Some("default") => None,
+        Some(other) => Some(other),
+    }
 }
 
 pub fn explain(req: &ExplainRequest, model: Option<&str>) -> Result<String> {
+    let model = model_for(model);
     let exe = find().ok_or_else(|| anyhow!("Claude Code isn't installed on this PC (no claude command was found)."))?;
     match ask(&exe, req, model, effort(req)) {
         // An older Claude Code without --effort: ask again at its default.
@@ -302,7 +320,8 @@ mod tests {
         let manga = ExplainRequest { kind: "recap".into(), away_days: 9, manga: true, ..req.clone() };
         let manga_prompt = prompt(&manga);
         assert!(manga_prompt.contains("a manga in Japanese, after 9 days away") && manga_prompt.contains("speech bubbles"));
-        assert_eq!((effort(&manga), effort(&req)), (Some("low"), None));
+        assert_eq!((effort(&manga), effort(&req)), (Some("low"), Some("low")));
+        assert_eq!((model_for(None), model_for(Some("")), model_for(Some("default")), model_for(Some("claude-sonnet-5-5"))), (Some(DEFAULT_MODEL), Some(DEFAULT_MODEL), None, Some("claude-sonnet-5-5")));
         let scene = prompt(&ExplainRequest { kind: "scene".into(), answer_in: "ja".into(), ..req });
         assert!(scene.contains("don't guess") && scene.contains("in Japanese"));
     }

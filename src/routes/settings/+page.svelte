@@ -91,7 +91,7 @@
       recapSub: "Back to a book after a while away? It opens with a short recap of where you left off",
       recapDays: "Days away before a recap",
       model: "Model",
-      modelSub: "Leave empty for Claude Code's default",
+      modelSub: "Leave empty for Haiku 5.5, the fastest and cheapest. Type default for Claude Code's own default.",
       // Language & reading
       reading: "Language & reading",
       uiLanguage: "Interface language",
@@ -295,7 +295,7 @@
       recapSub: "しばらくぶりに本を開くと、前回読んだところまでの短いあらすじから始まります",
       recapDays: "あらすじを出すまでの日数",
       model: "モデル",
-      modelSub: "空欄ならClaude Codeの既定のモデル",
+      modelSub: "空欄ならHaiku 5.5（いちばん速くて安い）。defaultと入力するとClaude Codeの既定のモデル",
       reading: "言語と読書",
       uiLanguage: "表示言語",
       look: "外観",
@@ -844,7 +844,7 @@
         {/if}
         <label class="field">
           {t.s.model}
-          <input value={settings["claude.model"]} placeholder="sonnet" onchange={(e) => setSetting("claude.model", e.currentTarget.value.trim())} />
+          <input value={settings["claude.model"]} placeholder="claude-haiku-5-5" onchange={(e) => setSetting("claude.model", e.currentTarget.value.trim())} />
         </label>
         <p class="hint">{t.s.modelSub}</p>
       </Section>
